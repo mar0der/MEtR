@@ -274,7 +274,9 @@ fn run(command: Command) -> Result<(), String> {
                 max_wait_minutes,
                 force_after_hours,
             };
-            let result = schedule::run_once(&conn, &paths, &limits)?;
+            // The lock is taken after waiting for a quiet machine, so a manual
+            // command is not stuck behind a run that is only waiting.
+            let result = schedule::run_once(&conn, &paths, &limits, || lock(&paths))?;
             print_or(json, &result, |r| println!("{}", schedule::summary(r)))
         }
         Command::Install {
@@ -454,7 +456,6 @@ impl Command {
             self,
             Command::Scan { .. }
                 | Command::Sync { .. }
-                | Command::Run { .. }
                 | Command::Login { .. }
                 | Command::Logout
         )
@@ -472,8 +473,11 @@ fn lock(paths: &Paths) -> Result<std::fs::File, String> {
         .write(true)
         .open(&paths.lock)
         .map_err(|e| format!("{}: {e}", paths.lock.display()))?;
-    file.lock()
-        .map_err(|e| format!("cannot lock {}: {e}", paths.lock.display()))?;
+    if file.try_lock().is_err() {
+        eprintln!("Another METR run is updating the database; waiting for it to finish...");
+        file.lock()
+            .map_err(|e| format!("cannot lock {}: {e}", paths.lock.display()))?;
+    }
     Ok(file)
 }
 

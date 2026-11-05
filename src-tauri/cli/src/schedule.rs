@@ -55,7 +55,12 @@ fn stamp(time: chrono::DateTime<chrono::Utc>) -> String {
 /// then scan changed files and sync. A machine that stays busy still gets a
 /// pass once the last successful one is older than `force_after_hours`.
 /// Records the outcome in `paths.last_run`.
-pub fn run_once(conn: &Connection, paths: &Paths, limits: &Limits) -> Result<Value, String> {
+pub fn run_once(
+    conn: &Connection,
+    paths: &Paths,
+    limits: &Limits,
+    lock: impl FnOnce() -> Result<std::fs::File, String>,
+) -> Result<Value, String> {
     let started_at = now();
     let last_ok_at = last_run(paths)
         .and_then(|run| run["last_ok_at"].as_str().map(str::to_string))
@@ -88,6 +93,7 @@ pub fn run_once(conn: &Connection, paths: &Paths, limits: &Limits) -> Result<Val
         std::thread::sleep(Duration::from_secs(60));
         load = load_per_core();
     }
+    let _lock = lock()?;
 
     let mut result = json!({
         "started_at": stamp(started_at),

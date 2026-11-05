@@ -131,3 +131,6 @@ No blocking findings; re-sent Claude events match the existing server rows (sour
 - S2 fixed: the one-time job no longer re-parses (parser 0.1.11 already did); the background pass uploads at most 20 batches (5,000 calls) per pass, so a backlog does not hold the DB lock for many minutes.
 - M3 fixed: the job runs under catch_unwind.
 - Noted: the CLI never runs the job (the20th is already exact).
+
+## 2026-11-05 — branch fix/cli-lock-after-wait (Claude subagent)
+No blocking findings: every write after the wait runs under the lock; `try_lock`/`lock` errors handled. Noted (low): the skipped_busy record is written without the lock, so a manual `metr run` overlapping the timer can lose a newer last_ok_at (cosmetic); `waited_seconds` now includes the lock wait.
