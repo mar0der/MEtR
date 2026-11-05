@@ -267,6 +267,19 @@ pub fn desktop_app_database() -> Option<PathBuf> {
 /// Compares this device's local events with what the server holds for it,
 /// per provider, and passes on the server's duplicate checks.
 pub fn reconcile(conn: &Connection) -> Result<Value, String> {
+    reconcile_with_server(reconcile_local(conn)?)
+}
+
+/// What `reconcile` needs from the local database; read under the DB lock,
+/// then compared with the server without holding it.
+pub struct LocalReconcile {
+    token: String,
+    server_url: String,
+    device_uuid: String,
+    local: BTreeMap<String, Value>,
+}
+
+pub fn reconcile_local(conn: &Connection) -> Result<LocalReconcile, String> {
     let token = get_sync_token(conn)?.ok_or("Not logged in. Run `metr login` first.")?;
     let (server_url, device_uuid): (String, Option<String>) = conn
         .query_row("SELECT server_url, device_uuid FROM sync_config WHERE id = 1", [], |r| {
@@ -307,7 +320,11 @@ pub fn reconcile(conn: &Connection) -> Result<Value, String> {
         let (provider, totals) = row.map_err(to_string)?;
         local.insert(provider, totals);
     }
+    Ok(LocalReconcile { token, server_url, device_uuid, local })
+}
 
+pub fn reconcile_with_server(input: LocalReconcile) -> Result<Value, String> {
+    let LocalReconcile { token, server_url, device_uuid, local } = input;
     let server: Value = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()

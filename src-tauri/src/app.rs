@@ -111,11 +111,17 @@ fn setup_autostart(app: &tauri::App, conn: &Connection) {
 #[tauri::command]
 async fn reconcile_with_server(state: State<'_, AppState>) -> Result<Value, String> {
     run_blocking(state, |state| {
-        let conn = state.db.blocking_lock();
-        headless::reconcile(&conn).map_err(|e| {
-            e.replace("Run `metr login` first.", "Log in under Sync Account first.")
-                .replace("Run `metr sync` first.", "Press Sync first.")
-        })
+        // Local totals under the DB lock; the server request without it.
+        let local = {
+            let conn = state.db.blocking_lock();
+            headless::reconcile_local(&conn)
+        };
+        local
+            .and_then(headless::reconcile_with_server)
+            .map_err(|e| {
+                e.replace("Run `metr login` first.", "Log in under Sync Account first.")
+                    .replace("Run `metr sync` first.", "Press Sync first.")
+            })
     })
     .await
 }

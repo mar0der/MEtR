@@ -1385,6 +1385,7 @@ function ServerCheck() {
   const run = async () => {
     setLoading(true);
     setError(null);
+    setResult(null);
     try {
       setResult(await api<ReconcileResult>("reconcile_with_server"));
     } catch (e) {
@@ -1393,7 +1394,8 @@ function ServerCheck() {
       setLoading(false);
     }
   };
-  const allAgree = result?.providers.every((row) => row.server_minus_synced === 0 && row.pending === 0);
+  const allAgree = result?.providers.every((row) => row.server_minus_synced === 0);
+  const waiting = result?.providers.reduce((sum, row) => sum + row.pending, 0) ?? 0;
   return (
     <div className="server-check">
       <div className="form-row">
@@ -1402,7 +1404,8 @@ function ServerCheck() {
         </button>
       </div>
       {error && <p style={{ color: "#e11d48" }}>{error}</p>}
-      {result && (
+      {result && result.providers.length === 0 && <p>Nothing to compare yet: no model calls on this machine or the server.</p>}
+      {result && result.providers.length > 0 && (
         <>
           <table>
             <thead>
@@ -1435,6 +1438,7 @@ function ServerCheck() {
             {allAgree
               ? "The server holds exactly the calls uploaded from this machine."
               : "Difference = on server minus uploaded. Positive: the server keeps rows this machine has since removed (e.g. duplicates cleaned up locally). Negative: uploads missing."}
+            {waiting > 0 ? ` ${waiting.toLocaleString()} call(s) on this machine are not uploaded yet.` : ""}
             {" "}
             {result.duplicates_on_this_device.length === 0
               ? "No duplicate lines for this machine on the server."
