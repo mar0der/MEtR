@@ -1193,9 +1193,24 @@ fn perform_sync<F>(
 where
     F: FnMut(usize, usize),
 {
+    perform_sync_limited(conn, force_all, patience, usize::MAX, progress)
+}
+
+/// Like `perform_sync`, but stops after `max_batches` uploads so a caller
+/// holding the DB lock (the background pass) releases it; the rest goes next pass.
+fn perform_sync_limited<F>(
+    conn: &Connection,
+    force_all: bool,
+    patience: SyncPatience,
+    max_batches: usize,
+    progress: F,
+) -> Result<SyncResult, String>
+where
+    F: FnMut(usize, usize),
+{
     ensure_sync_config(conn)?;
     let token = get_sync_token(conn)?.ok_or("Not logged in. Please log in first.")?;
-    perform_sync_with_token(conn, &token, force_all, patience, progress)
+    perform_sync_with_token_limited(conn, &token, force_all, patience, max_batches, progress)
 }
 
 fn perform_sync_with_token<F>(
@@ -1203,6 +1218,20 @@ fn perform_sync_with_token<F>(
     token: &str,
     force_all: bool,
     patience: SyncPatience,
+    progress: F,
+) -> Result<SyncResult, String>
+where
+    F: FnMut(usize, usize),
+{
+    perform_sync_with_token_limited(conn, token, force_all, patience, usize::MAX, progress)
+}
+
+fn perform_sync_with_token_limited<F>(
+    conn: &Connection,
+    token: &str,
+    force_all: bool,
+    patience: SyncPatience,
+    max_batches: usize,
     mut progress: F,
 ) -> Result<SyncResult, String>
 where
@@ -1333,6 +1362,9 @@ where
     let mut unproven: Vec<String> = Vec::new();
 
     loop {
+        if batch_count >= max_batches {
+            break;
+        }
         let mut stmt = conn
             .prepare(
                 "SELECT u.id, u.provider_id, u.timestamp, u.model,
@@ -2115,6 +2147,35 @@ fn run_once(conn: &Connection, name: &str, sql: &str) -> rusqlite::Result<()> {
         tx.execute_batch(sql)?;
     }
     tx.commit()
+}
+
+/// Re-uploads once every Claude call with 1-hour cache writes: servers before 2026-10-30 stored them without the split (priced
+/// as 5-minute writes), and a Full Rescan + Full Resync was needed to fix it.
+fn resend_one_hour_cache_split_once(conn: &Connection) -> Result<(), String> {
+    const NAME: &str = "claude-1h-split-resend-2026-11";
+    if maintenance_done(conn, NAME).map_err(to_string)? {
+        return Ok(());
+    }
+    // Parser 0.1.11 already re-parsed every file and stored the split locally;
+    // what is missing is the upload.
+    conn.execute(
+        "UPDATE usage_events SET synced_at = NULL, sync_batch_id = NULL
+         WHERE provider_id = 'anthropic' AND cache_write_1h_tokens > 0 AND synced_at IS NOT NULL",
+        [],
+    )
+    .map_err(to_string)?;
+    first_run_of(conn, NAME).map_err(to_string)?;
+    Ok(())
+}
+
+fn maintenance_done(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS maintenance_done (name TEXT PRIMARY KEY, done_at TEXT NOT NULL);",
+    )?;
+    Ok(conn
+        .query_row("SELECT 1 FROM maintenance_done WHERE name = ?1", params![name], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false))
 }
 
 /// True the first time it is called with `name` on this database, then false.
@@ -3885,6 +3946,9 @@ fn insert_event(
              source_offset = ?24, source_hash = ?25, raw_record_hash = ?26,
              source_project_path = ?27, confidence = ?28, warnings_json = ?29,
              updated_at = ?30, cache_write_1h_tokens = ?33,
+             -- A new 1-hour split must reach the server too (SET reads the old values).
+             synced_at = CASE WHEN cache_write_1h_tokens != ?33 THEN NULL ELSE synced_at END,
+             sync_batch_id = CASE WHEN cache_write_1h_tokens != ?33 THEN NULL ELSE sync_batch_id END,
              source_file_path = CASE WHEN source_file_path LIKE '%--claude-worktrees-%'
                                      THEN ?32 ELSE source_file_path END
              WHERE id = ?31
@@ -3989,9 +4053,11 @@ fn insert_event(
         .map_err(to_string)?;
     }
     if changed == 0 {
-        // Already stored: a re-parse may still bring the 1-hour cache write split.
+        // Already stored: a re-parse may still bring the 1-hour cache write
+        // split. Upload the row again so the server prices it too.
         conn.execute(
-            "UPDATE usage_events SET cache_write_1h_tokens = ?1, official_api_cost_usd = ?2
+            "UPDATE usage_events SET cache_write_1h_tokens = ?1, official_api_cost_usd = ?2,
+                    synced_at = NULL, sync_batch_id = NULL
              WHERE id = ?3 AND cache_write_1h_tokens != ?1",
             params![event.cache_write_1h_tokens, cost, id],
         )
@@ -4752,6 +4818,35 @@ mod tests {
     }
 
     #[test]
+    fn one_hour_split_rows_are_resent_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        for (id, provider, h1) in [("a1", "anthropic", 900), ("a2", "anthropic", 0), ("o1", "openai", 0)] {
+            conn.execute(
+                "INSERT INTO usage_events (id, provider_id, source_id, parser_id, parser_version, timestamp, model,
+                   pricing_match_confidence, source_file_path, source_file_modified_at, source_hash, raw_record_hash,
+                   confidence, created_at, updated_at, cache_write_tokens, cache_write_1h_tokens, synced_at)
+                 VALUES (?1, ?2, 's', 'p', '1', '2026-10-01T00:00:00Z', 'm', 'exact', 'f', 'now', ?1, ?1, 'high', 'now', 'now', 1000, ?3, 'synced')",
+                params![id, provider, h1],
+            )
+            .unwrap();
+        }
+        let unsynced = |conn: &Connection| -> Vec<String> {
+            conn.prepare("SELECT id FROM usage_events WHERE synced_at IS NULL ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        resend_one_hour_cache_split_once(&conn).unwrap();
+        assert_eq!(unsynced(&conn), vec!["a1".to_string()]);
+        conn.execute("UPDATE usage_events SET synced_at = 'again'", []).unwrap();
+        resend_one_hour_cache_split_once(&conn).unwrap();
+        assert!(unsynced(&conn).is_empty());
+    }
+
+    #[test]
     fn server_pull_fills_missing_prices_on_user_override() {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
@@ -4891,12 +4986,25 @@ mod tests {
         scan_source(&conn, &source, false).unwrap();
         // Simulate rows and an index written by the previous parser version.
         conn.execute_batch(
-            "UPDATE usage_events SET cache_write_1h_tokens = 0;
+            "UPDATE usage_events SET cache_write_1h_tokens = 0, synced_at = 'uploaded';
              UPDATE indexed_files SET parser_version = '0.1.10';",
         )
         .unwrap();
 
         scan_source(&conn, &source, false).unwrap();
+        // Both rows go to the server again with their new split.
+        let unsynced: i64 = conn
+            .query_row("SELECT COUNT(*) FROM usage_events WHERE synced_at IS NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(unsynced, 2);
+        // A further scan with the same values does not re-mark them.
+        conn.execute("UPDATE usage_events SET synced_at = 'uploaded'", []).unwrap();
+        conn.execute("UPDATE indexed_files SET parser_version = '0.1.10'", []).unwrap();
+        scan_source(&conn, &source, false).unwrap();
+        let unsynced: i64 = conn
+            .query_row("SELECT COUNT(*) FROM usage_events WHERE synced_at IS NULL", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(unsynced, 0);
 
         let rows: Vec<i64> = conn
             .prepare("SELECT cache_write_1h_tokens FROM usage_events ORDER BY message_id")

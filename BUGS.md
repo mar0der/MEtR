@@ -15,6 +15,11 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Fixed 2026-11-05: Claude 1-hour cache writes never reached the server from the Mac (26.45.1)
+- Server rows with a 1-hour split: Mac 162 of 111,389 with cache writes (local DB: 57,915), NX64 5,699 of 90,171; the20th 17,410 of 18,050 (exact). The server priced the rest as 5-minute writes.
+- Cause: a re-parse that brought the split updated the local row but did not mark it for upload; only a manual Full Resync sent it.
+- Fixed: such an update now marks the row for upload; a one-time background job re-parses Claude logs and re-uploads every call with a 1-hour split (server updates the existing rows in place and reprices them).
+
 ## Added 2026-11-05: "Check against server" in the desktop app (26.45.0)
 - PLAN M3.3: Settings → Sync Account shows per provider the calls on this machine, uploaded, waiting, on the server and the difference, plus duplicate lines for this machine (same data as `metr reconcile`).
 

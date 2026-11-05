@@ -124,3 +124,10 @@ No blocking findings; field names match headless::reconcile and the server endpo
 - S1 fixed: the DB lock was held during the server request (up to 120 s). `headless::reconcile` is split into `reconcile_local` (under the lock) and `reconcile_with_server` (without it).
 - M3/M4/M5 fixed: "Nothing to compare yet" when there are no calls; calls not uploaded yet are named; an old table is cleared on a new check.
 - Noted: server errors (401, 404 from an old server) are shown raw.
+
+## 2026-11-05 — branch fix/resend-1h-split (Claude subagent)
+No blocking findings; re-sent Claude events match the existing server rows (source_event_id, then request_id/message_id) and are repriced with the real split.
+- S1 fixed: the common Claude update path (request_id legacy UPDATE) did not reset synced_at; now it does when the 1-hour value changes (SET reads old values). Test checks both paths and that a repeat scan does not re-mark.
+- S2 fixed: the one-time job no longer re-parses (parser 0.1.11 already did); the background pass uploads at most 20 batches (5,000 calls) per pass, so a backlog does not hold the DB lock for many minutes.
+- M3 fixed: the job runs under catch_unwind.
+- Noted: the CLI never runs the job (the20th is already exact).
