@@ -16,6 +16,12 @@ const SYNC_HEARTBEAT: chrono::Duration = chrono::Duration::hours(1);
 fn start_background_tracking(db: Arc<Mutex<Connection>>) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(60));
+        {
+            let conn = db.blocking_lock();
+            if let Err(error) = resend_one_hour_cache_split_once(&conn) {
+                eprintln!("[Background] 1-hour cache re-send: {error}");
+            }
+        }
         loop {
             {
                 let conn = db.blocking_lock();

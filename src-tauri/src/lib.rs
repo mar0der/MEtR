@@ -2117,6 +2117,37 @@ fn run_once(conn: &Connection, name: &str, sql: &str) -> rusqlite::Result<()> {
     tx.commit()
 }
 
+/// Re-parses Claude logs once and re-uploads every call with 1-hour cache
+/// writes: servers before 2026-10-30 stored them without the split (priced
+/// as 5-minute writes), and a Full Rescan + Full Resync was needed to fix it.
+fn resend_one_hour_cache_split_once(conn: &Connection) -> Result<(), String> {
+    const NAME: &str = "claude-1h-split-resend-2026-11";
+    if maintenance_done(conn, NAME).map_err(to_string)? {
+        return Ok(());
+    }
+    for source in query_sources(conn)?.into_iter().filter(|s| s.enabled && s.parser_id == "claude") {
+        scan_source(conn, &source, true)?;
+    }
+    conn.execute(
+        "UPDATE usage_events SET synced_at = NULL, sync_batch_id = NULL
+         WHERE provider_id = 'anthropic' AND cache_write_1h_tokens > 0 AND synced_at IS NOT NULL",
+        [],
+    )
+    .map_err(to_string)?;
+    first_run_of(conn, NAME).map_err(to_string)?;
+    Ok(())
+}
+
+fn maintenance_done(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS maintenance_done (name TEXT PRIMARY KEY, done_at TEXT NOT NULL);",
+    )?;
+    Ok(conn
+        .query_row("SELECT 1 FROM maintenance_done WHERE name = ?1", params![name], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false))
+}
+
 /// True the first time it is called with `name` on this database, then false.
 fn first_run_of(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
     conn.execute_batch(
@@ -3989,9 +4020,11 @@ fn insert_event(
         .map_err(to_string)?;
     }
     if changed == 0 {
-        // Already stored: a re-parse may still bring the 1-hour cache write split.
+        // Already stored: a re-parse may still bring the 1-hour cache write
+        // split. Upload the row again so the server prices it too.
         conn.execute(
-            "UPDATE usage_events SET cache_write_1h_tokens = ?1, official_api_cost_usd = ?2
+            "UPDATE usage_events SET cache_write_1h_tokens = ?1, official_api_cost_usd = ?2,
+                    synced_at = NULL, sync_batch_id = NULL
              WHERE id = ?3 AND cache_write_1h_tokens != ?1",
             params![event.cache_write_1h_tokens, cost, id],
         )
@@ -4749,6 +4782,35 @@ mod tests {
             newest_call_per_provider(&conn).unwrap(),
             json!({ "anthropic": "2026-10-29T06:23:22.716Z", "openai": "2026-10-14T06:43:08.347Z" })
         );
+    }
+
+    #[test]
+    fn one_hour_split_rows_are_resent_once() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        for (id, provider, h1) in [("a1", "anthropic", 900), ("a2", "anthropic", 0), ("o1", "openai", 0)] {
+            conn.execute(
+                "INSERT INTO usage_events (id, provider_id, source_id, parser_id, parser_version, timestamp, model,
+                   pricing_match_confidence, source_file_path, source_file_modified_at, source_hash, raw_record_hash,
+                   confidence, created_at, updated_at, cache_write_tokens, cache_write_1h_tokens, synced_at)
+                 VALUES (?1, ?2, 's', 'p', '1', '2026-10-01T00:00:00Z', 'm', 'exact', 'f', 'now', ?1, ?1, 'high', 'now', 'now', 1000, ?3, 'synced')",
+                params![id, provider, h1],
+            )
+            .unwrap();
+        }
+        let unsynced = |conn: &Connection| -> Vec<String> {
+            conn.prepare("SELECT id FROM usage_events WHERE synced_at IS NULL ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        resend_one_hour_cache_split_once(&conn).unwrap();
+        assert_eq!(unsynced(&conn), vec!["a1".to_string()]);
+        conn.execute("UPDATE usage_events SET synced_at = 'again'", []).unwrap();
+        resend_one_hour_cache_split_once(&conn).unwrap();
+        assert!(unsynced(&conn).is_empty());
     }
 
     #[test]
