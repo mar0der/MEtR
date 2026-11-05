@@ -218,6 +218,10 @@ fn run(command: Command) -> Result<(), String> {
                     "Uploaded {} events in {} batch(es).",
                     r["uploaded"], r["batches"]
                 );
+                let set_aside = r["set_aside"].as_u64().unwrap_or(0);
+                if set_aside > 0 {
+                    println!("  {set_aside} event(s) rejected by the server and set aside (see `metr status`).");
+                }
                 for error in r["errors"].as_array().into_iter().flatten() {
                     println!("  error: {}", error.as_str().unwrap_or_default());
                 }

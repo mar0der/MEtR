@@ -84,3 +84,12 @@ No blocking findings (no deadlock: sync_now drops its first lock before the bloc
 - No blocking findings. Fix complete; no other reserved-word aliases in backend raw SQL; JSON shape unchanged (client reads only `duplicates.same_device[].device_id`).
 - Minor, fixed: test script now exits with a clear message if MySQL is not ready.
 - Minor, checked, no change: `orderByRaw(... .$direction)` in WebController is safe (`dashboardTableSort` limits it to asc/desc).
+
+## 2026-11-05 — branch feat/sync-quarantine (Claude subagent)
+No blocking findings. Fixed:
+- S1 A refusal unrelated to events (422 on device_uuid, proxy 400) could bisect and set good events aside, 50 per sync. Now: 422 with `errors` but no `events.<i>` key stops; a single unnamed refusal is set aside only if a smaller batch succeeded in the same sync. Test `refusal_unrelated_to_events_sets_nothing_aside`.
+- S2 A 422 naming more than 50 events tripped the cap and left sync stuck as before. Now the cap applies only to events found by splitting; events the server names are always set aside. Test `events_named_by_the_server_are_all_set_aside` (80 named).
+- M3 Status line said "Upload failed" after a sync that worked. The set-aside count is now `SyncResult.set_aside`, not an error; app and CLI show it separately.
+- M6 Progress total no longer counts set-aside events that are not due.
+- M7 A successful upload clears `sync_quarantined_at`.
+Noted, not changed: M4 daily retries count toward the unnamed cap again (converges); M5 request volume with many unnamed refusals is bounded (desktop stops on 429); bad data causing a 500 is still a Stop (unchanged from before).

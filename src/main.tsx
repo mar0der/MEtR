@@ -206,8 +206,12 @@ type SyncResult = {
   uploaded: number;
   batches: number;
   subscriptions_uploaded: number;
+  set_aside?: number;
   errors: string[];
 };
+
+const setAsideText = (result: SyncResult) =>
+  (result.set_aside ?? 0) > 0 ? ` ${result.set_aside} rejected by the server and set aside (see Settings).` : "";
 
 type Tab = "all" | "settings";
 type SubscriptionForm = {
@@ -345,7 +349,7 @@ function App() {
       const result = await api<SyncResult>("sync_now");
       return result.errors.length > 0
         ? ` Upload failed: ${result.errors[0]}`
-        : ` Uploaded ${result.uploaded} to the server.`;
+        : ` Uploaded ${result.uploaded} to the server.${setAsideText(result)}`;
     } catch (error) {
       return ` Upload failed: ${message(error)}`;
     } finally {
@@ -773,7 +777,7 @@ function App() {
         const others = result.errors.length > 1 ? ` (+${result.errors.length - 1} more)` : "";
         setStatus(`Sync failed: ${firstError}${others}`);
       } else {
-        setStatus(`Synced ${result.uploaded} model call(s), ${result.subscriptions_uploaded} subscription(s)`);
+        setStatus(`Synced ${result.uploaded} model call(s), ${result.subscriptions_uploaded} subscription(s).${setAsideText(result)}`);
       }
       await refresh(false);
     } catch (error) {
@@ -799,7 +803,7 @@ function App() {
         const others = result.errors.length > 1 ? ` (+${result.errors.length - 1} more)` : "";
         setStatus(`Full resync failed: ${firstError}${others}`);
       } else {
-        setStatus(`Full resync sent ${result.uploaded} event(s), ${result.subscriptions_uploaded} subscription(s)`);
+        setStatus(`Full resync sent ${result.uploaded} event(s), ${result.subscriptions_uploaded} subscription(s).${setAsideText(result)}`);
       }
       await refresh(false);
     } catch (error) {

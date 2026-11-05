@@ -144,6 +144,8 @@ struct SyncResult {
     uploaded: usize,
     batches: usize,
     subscriptions_uploaded: usize,
+    /// Events the server rejected in this sync and that were set aside.
+    set_aside: usize,
     errors: Vec<String>,
 }
 
@@ -1047,14 +1049,17 @@ enum SyncPatience {
 /// returned to the caller. The server dedupes, so retrying a batch that did
 /// arrive is harmless.
 const SYNC_BATCH_SIZE: usize = 250;
-/// More rejected events than this in one sync points at a server-side problem
-/// rather than a few bad rows, so sync stops instead of setting everything aside.
+/// More events found by splitting (the server did not name them) than this in
+/// one sync points at a server-side problem, so sync stops instead.
 const MAX_QUARANTINE_PER_SYNC: usize = 50;
 
 #[derive(Debug, PartialEq)]
 enum Rejection {
-    /// These events (index in the batch, reason) are bad; set them aside.
+    /// The server named these events (index in the batch, reason); set them aside.
     Events(Vec<(usize, String)>),
+    /// A single-event batch refused without naming it. Only set aside when a
+    /// smaller batch succeeded in this sync, i.e. the refusal is about this event.
+    Unnamed(String),
     /// The batch was refused as a whole; retry with smaller batches to find the bad event.
     Split,
     /// Not caused by the events (auth, missing endpoint, server error): stop and retry next sync.
@@ -1094,13 +1099,15 @@ fn classify_rejection(status: u16, body: &str, batch_len: usize) -> Rejection {
                         bad.into_iter().map(|(i, reasons)| (i, reasons.join("; "))).collect(),
                     );
                 }
+                // Validation failed on the request itself (e.g. device_uuid), not an event.
+                return Rejection::Stop;
             }
         }
     }
     if batch_len > 1 {
         Rejection::Split
     } else {
-        Rejection::Events(vec![(0, truncate_chars(body, 200))])
+        Rejection::Unnamed(truncate_chars(body, 200))
     }
 }
 
@@ -1299,10 +1306,13 @@ where
         .map_err(to_string)?;
     }
 
+    // Set-aside events are retried once a day, in case a newer server accepts them.
+    let retry_quarantined_before = (Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
     let total_pending: usize = conn
         .query_row(
-            "SELECT COUNT(*) FROM usage_events WHERE synced_at IS NULL",
-            [],
+            "SELECT COUNT(*) FROM usage_events WHERE synced_at IS NULL
+               AND (sync_quarantined_at IS NULL OR sync_quarantined_at < ?1)",
+            params![retry_quarantined_before],
             |r| r.get(0),
         )
         .unwrap_or(0);
@@ -1313,8 +1323,8 @@ where
     let mut batch_count = 0usize;
     let mut batch_limit = SYNC_BATCH_SIZE;
     let mut quarantined_now = 0usize;
-    // Set-aside events are retried once a day, in case a newer server accepts them.
-    let retry_quarantined_before = (Utc::now() - chrono::Duration::hours(24)).to_rfc3339();
+    let mut unnamed_set_aside = 0usize;
+    let mut split_batch_succeeded = false;
 
     loop {
         let mut stmt = conn
@@ -1427,7 +1437,8 @@ where
             for id in event_ids {
                 tx.execute(
                     "UPDATE usage_events
-                     SET synced_at = ?1, sync_batch_id = ?2, sync_error = NULL, updated_at = ?1
+                     SET synced_at = ?1, sync_batch_id = ?2, sync_error = NULL,
+                         sync_quarantined_at = NULL, updated_at = ?1
                      WHERE id = ?3",
                     params![now, client_batch_id, id],
                 )
@@ -1437,45 +1448,57 @@ where
 
             total_uploaded += events.len();
             batch_count += 1;
+            if batch_limit < SYNC_BATCH_SIZE {
+                split_batch_succeeded = true;
+            }
             batch_limit = (batch_limit * 2).min(SYNC_BATCH_SIZE);
             eprintln!("[Sync] Batch {} uploaded successfully ({} events). Total: {}/{}", batch_count, events.len(), total_uploaded, total_pending);
             progress(total_uploaded, total_pending);
         } else {
             let status = resp.status();
             let body = resp.text().unwrap_or_default();
-            match classify_rejection(status.as_u16(), &body, events.len()) {
-                Rejection::Events(bad) => {
-                    if quarantined_now + bad.len() > MAX_QUARANTINE_PER_SYNC {
-                        let error_msg = format!(
-                            "The server rejected more than {MAX_QUARANTINE_PER_SYNC} events in one sync (HTTP {status}); stopped without setting more aside: {}",
-                            truncate_chars(&body, 500)
-                        );
-                        eprintln!("[Sync] {}", error_msg);
-                        errors.push(error_msg);
-                        break;
-                    }
-                    let at = now();
-                    let tx = conn.unchecked_transaction().map_err(to_string)?;
-                    for (index, reason) in &bad {
-                        if let Some(id) = events[*index].get("source_event_id").and_then(|v| v.as_str()) {
-                            tx.execute(
-                                "UPDATE usage_events SET sync_error = ?1, sync_quarantined_at = ?2, updated_at = ?2 WHERE id = ?3",
-                                params![format!("Rejected by the server (HTTP {status}): {reason}"), at, id],
-                            )
-                            .map_err(to_string)?;
+            let bad = match classify_rejection(status.as_u16(), &body, events.len()) {
+                Rejection::Events(bad) => Some(bad),
+                Rejection::Unnamed(reason) => {
+                    if split_batch_succeeded && unnamed_set_aside < MAX_QUARANTINE_PER_SYNC {
+                        unnamed_set_aside += 1;
+                        Some(vec![(0, reason)])
+                    } else {
+                        if split_batch_succeeded {
+                            let error_msg = format!(
+                                "The server refused more than {MAX_QUARANTINE_PER_SYNC} events without naming them (HTTP {status}); stopped without setting more aside: {}",
+                                truncate_chars(&body, 500)
+                            );
+                            eprintln!("[Sync] {}", error_msg);
+                            errors.push(error_msg);
+                            break;
                         }
+                        None
                     }
-                    tx.commit().map_err(to_string)?;
-                    quarantined_now += bad.len();
-                    eprintln!("[Sync] The server rejected {} event(s); set aside, continuing with the rest", bad.len());
-                    continue;
                 }
                 Rejection::Split => {
                     batch_limit = (events.len() / 2).max(1);
-                    eprintln!("[Sync] The server rejected a batch of {} (HTTP {status}); retrying in batches of {batch_limit}", events.len());
+                    eprintln!("[Sync] The server refused a batch of {} (HTTP {status}); retrying in batches of {batch_limit}", events.len());
                     continue;
                 }
-                Rejection::Stop => {}
+                Rejection::Stop => None,
+            };
+            if let Some(bad) = bad {
+                let at = now();
+                let tx = conn.unchecked_transaction().map_err(to_string)?;
+                for (index, reason) in &bad {
+                    if let Some(id) = events[*index].get("source_event_id").and_then(|v| v.as_str()) {
+                        tx.execute(
+                            "UPDATE usage_events SET sync_error = ?1, sync_quarantined_at = ?2, updated_at = ?2 WHERE id = ?3",
+                            params![format!("Rejected by the server (HTTP {status}): {reason}"), at, id],
+                        )
+                        .map_err(to_string)?;
+                    }
+                }
+                tx.commit().map_err(to_string)?;
+                quarantined_now += bad.len();
+                eprintln!("[Sync] The server rejected {} event(s); set aside, continuing with the rest", bad.len());
+                continue;
             }
             let error_msg = format!("Batch {} failed (HTTP {}): {}", batch_count + 1, status, body);
             eprintln!("[Sync] {}", error_msg);
@@ -1495,10 +1518,7 @@ where
     }
 
     if quarantined_now > 0 {
-        // First, so a later real failure stays the "last error".
-        errors.insert(0, format!(
-            "{quarantined_now} event(s) were rejected by the server and set aside; the rest uploaded. They are retried daily and on Full Resync."
-        ));
+        eprintln!("[Sync] {quarantined_now} event(s) were rejected by the server and set aside; retried daily and on Full Resync.");
     }
 
     let now = now();
@@ -1519,6 +1539,7 @@ where
         uploaded: total_uploaded,
         batches: batch_count,
         subscriptions_uploaded,
+        set_aside: quarantined_now,
         errors,
     })
 }
@@ -5079,10 +5100,12 @@ mod tests {
                 (7, "min".into()),
             ])
         );
-        // No usable index: split, then set the single event aside.
-        assert_eq!(classify_rejection(422, r#"{"errors":{"device_uuid":["?"]}}"#, 10), Rejection::Split);
+        // Validation failed on the request, not an event: stop.
+        assert_eq!(classify_rejection(422, r#"{"errors":{"device_uuid":["?"]}}"#, 10), Rejection::Stop);
+        // Refused without a reason per event: split; a single one is "unnamed".
         assert_eq!(classify_rejection(413, "too large", 250), Rejection::Split);
-        assert_eq!(classify_rejection(400, "nope", 1), Rejection::Events(vec![(0, "nope".into())]));
+        assert_eq!(classify_rejection(422, "not json", 250), Rejection::Split);
+        assert_eq!(classify_rejection(400, "nope", 1), Rejection::Unnamed("nope".into()));
         // Not the events' fault: stop.
         for status in [401, 403, 404, 419, 429, 500, 503] {
             assert_eq!(classify_rejection(status, body, 10), Rejection::Stop, "{status}");
@@ -5182,7 +5205,8 @@ mod tests {
         let result = perform_sync_with_token(&conn, "test-token", false, SyncPatience::ReturnQuickly, |_, _| {}).unwrap();
         assert_eq!(result.uploaded, 299);
         assert_eq!(unsynced(&conn), vec![("e010-poison".to_string(), true)]);
-        assert!(result.errors[0].contains("1 event(s) were rejected"), "{:?}", result.errors);
+        assert_eq!(result.set_aside, 1);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
         // 250 refused (one bad event set aside), then 250 + 49 uploaded.
         assert_eq!(*batches.lock().unwrap(), vec![250, 250, 49]);
         let status = get_sync_config(&conn).unwrap();
@@ -5215,7 +5239,9 @@ mod tests {
     }
 
     #[test]
-    fn mass_rejection_stops_instead_of_setting_everything_aside() {
+    fn refusal_unrelated_to_events_sets_nothing_aside() {
+        // Every batch refused without naming events, and no smaller batch ever
+        // succeeds: a proxy/server problem, not bad events. Stop, keep all pending.
         let (server, _) = fake_sync_server(true);
         let ids: Vec<String> = (0..80).map(|n| format!("e{n:03}-poison")).collect();
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -5223,9 +5249,23 @@ mod tests {
 
         let result = perform_sync_with_token(&conn, "test-token", false, SyncPatience::ReturnQuickly, |_, _| {}).unwrap();
         assert_eq!(result.uploaded, 0);
-        let aside = unsynced(&conn).iter().filter(|(_, q)| *q).count();
-        assert!(aside <= MAX_QUARANTINE_PER_SYNC, "{aside}");
-        assert!(result.errors.iter().any(|e| e.contains("stopped without setting more aside")), "{:?}", result.errors);
+        assert_eq!(result.set_aside, 0);
+        assert_eq!(unsynced(&conn).iter().filter(|(_, q)| *q).count(), 0);
+        assert!(result.errors.iter().any(|e| e.contains("HTTP 400")), "{:?}", result.errors);
+    }
+
+    #[test]
+    fn events_named_by_the_server_are_all_set_aside() {
+        // More than the cap, but each named by the server: all set aside, the rest uploads.
+        let (server, _) = fake_sync_server(false);
+        let ids: Vec<String> = (0..120).map(|n| if n < 80 { format!("e{n:03}-poison") } else { format!("e{n:03}") }).collect();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let conn = sync_test_conn(&server, &refs);
+
+        let result = perform_sync_with_token(&conn, "test-token", false, SyncPatience::ReturnQuickly, |_, _| {}).unwrap();
+        assert_eq!(result.uploaded, 40);
+        assert_eq!(result.set_aside, 80);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
     }
 
     #[test]
