@@ -143,6 +143,17 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
 - Measured on the Mac (local prices): **+$827** once uploaded. This corrects my earlier, unmeasured "+$2.5–3k for Mac + NX64". NX64's share is unknown.
 - Checked on real logs (the20th + Mac): no fast mode, no billable web search/fetch, `iterations` = top-level usage. Nothing to price.
 
+**CLI on the20th (`c656db2`, not a release):** the scheduled `metr run` now takes the DB lock after waiting for a quiet machine. Before, a manual `metr sync` hung behind a run that was only waiting (seen 13:07–13:20, load ~23–35 from other agents' builds). Installed on the20th; the web UI was restarted and is up on 127.0.0.1 and 100.115.64.43 only.
+
+**Closed with evidence (Mac, read-only):** Claude desktop local-agent-mode sessions (43 calls, $1.54, Apr–May; not scanned); Codex app threads in state_5.sqlite (all 263 have rollouts, so no sqlite fallback is needed); no Claude fast mode, no billable web search, `iterations` = top-level usage.
+
+**Next (needs Petar):**
+1. OK to run `metr:events:dedupe-codex --apply` on the18th (removes 80,795 Codex copies, $6,580.05, backup + `--restore`).
+2. Open METR on the Mac (then 26.45.x keeps it running from login; the 1-hour re-upload adds ~$827 there).
+3. Decide: codex-auto-review pricing alias (9,784 unpriced on DESKTOP-PG7TRK4); dashboards Claude + Codex only by default (Kimi/Cursor/Cline/Google rows from old versions).
+4. NX64: unknown whether Claude Code runs in WSL (not scanned).
+- Guardian: confirm the full reprice is done, then I merge `fix/prune-message`.
+
 **Found, not code:**
 - Codex `exec --json` handoffs (Mac, 23 threads) all have rollout files, so they are already counted. Closed.
 - **The Mac is not running METR** (no process). Claude Code logs were written up to today 09:47; the server last saw the Mac on Nov 1 11:42 (26.44.1). Petar: open METR on the Mac.
