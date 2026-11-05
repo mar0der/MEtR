@@ -133,7 +133,7 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
   - **`--apply` NOT run; waits for Petar's OK.** It backs up to `storage/app/backups/codex-rewrite-dupes-*.jsonl` first; `--restore=<file>` undoes it.
 - Cause (verified on the Mac, read-only): Codex rewrites rollout files after METR read them. The same token_count line comes back at a new offset with a different line hash.
 
-**Released 26.45.0** (tag `v26.45.0` on `c71c283`, pushed 12:45 Dubai; desktop + CLI). The20th runs the 26.45.0 CLI (local = server exactly: 18,056 Claude / 48,336 Codex). Contents:
+**Released 26.45.0** (tag `v26.45.0` on `c71c283`, pushed 12:45 Dubai, published to the update channel 12:52; desktop + CLI). The20th runs the 26.45.0 CLI (local = server exactly: 18,056 Claude / 48,336 Codex). Contents:
 - Set aside events the server rejects (named in a 422, or isolated by splitting), so one bad event no longer blocks later uploads. Retried daily and on Full Resync; shown in Settings and `metr status`. Three review rounds.
 - Codex rewrite copies: import looks up the same call (timestamp + token columns); a one-time startup job removes local copies.
 - "Check against server" in Settings (PLAN M3.3, desktop view of `metr reconcile`).
