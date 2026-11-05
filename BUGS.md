@@ -47,6 +47,9 @@
 ## Checked 2026-11-05: Claude desktop `local-agent-mode-sessions` (Mac) — not worth a scanner
 - 1,975 files, but only 3 session logs (2026-04-16 ×2, 2026-05-10) with 43 model calls (Sonnet 4.6, one Opus 4.7); their own `result` records total $1.54. The rest are skill/tool files. Not scanned; PLAN M4 item B closed.
 
+## Checked 2026-11-05: Codex app threads (Mac `~/.codex/state_5.sqlite`) — no gap
+- 263 threads (tokens_used 6.85B in total); every one has its rollout file on disk, which METR scans. METR's Mac Codex input without rewrite copies is ~7.6B, the same order. No sqlite fallback needed (gap item 2 / PLAN M4 closed).
+
 ## Open
 - **Server keeps rows a device no longer has** (found 2026-11-05): the Mac's local DB has 86,434 Codex calls, the server 87,588 for that device. The 1,154 server-only rows (Apr–Oct, 99.2M input tokens ≈ 0.8%, mostly uploaded 2026-09-13 by old versions) match no local raw-line hash; 913 have a twin on the server with the same timestamp and tokens, so most look like Codex repeated totals that old clients counted and later local clean-ups removed. The server has no way to exclude such rows from totals. Proposal for Petar: an additive `superseded_at` flag set by `metr reconcile` from the device's own id list (undoable), excluded from dashboards. Not done (touches ~35 dashboard queries).
 - **Server-side same-device duplicates:** macos-m1.local (stale, May) has 12 Codex raw lines stored twice (12 extra rows). Reported only.

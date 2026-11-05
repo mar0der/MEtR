@@ -120,7 +120,7 @@ costs reporting, not data).
 ### M4 — Follow-ups
 - ~~Claude desktop `local-agent-mode-sessions` (B)~~ checked 2026-11-05 on the Mac: 3 logs, 43 calls, $1.54 (Apr–May). Not scanned.
 - Grok Bot scanner, only if research finds local token data.
-- Codex sqlite fallback (2) only if the Mac re-sweep still shows a gap.
+- ~~Codex sqlite fallback (2)~~ checked 2026-11-05: all 263 app threads have rollout files. Not needed.
 
 ## Ongoing duties
 - **Codex format drift:** check drift reports from all devices after each Codex update; add a
