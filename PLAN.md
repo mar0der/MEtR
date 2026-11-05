@@ -118,7 +118,7 @@ costs reporting, not data).
    Never delete any device or its events (Petar, Oct 29 20:20).
 
 ### M4 — Follow-ups
-- Claude desktop `local-agent-mode-sessions` (B) once sample arrives.
+- ~~Claude desktop `local-agent-mode-sessions` (B)~~ checked 2026-11-05 on the Mac: 3 logs, 43 calls, $1.54 (Apr–May). Not scanned.
 - Grok Bot scanner, only if research finds local token data.
 - Codex sqlite fallback (2) only if the Mac re-sweep still shows a gap.
 
