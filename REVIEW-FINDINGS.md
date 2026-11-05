@@ -118,3 +118,9 @@ No blocking findings (no deadlock; blocking_lock in setup cannot panic; no capab
 - S4 The "on by default" marker is recorded only when enabling worked (retried next start otherwise).
 - Minor: no login item from debug builds; a panic in a background pass is caught and logged, tracking continues.
 Noted, not changed: S2 a background sync holds the DB lock for its upload (same as Sync); UI waits silently if the server is slow. Linux builds also register autostart; Windows Run value unquoted (plugin behaviour); background pass does not pull server prices (manual Sync does).
+
+## 2026-11-05 — branch feat/desktop-reconcile (Claude subagent)
+No blocking findings; field names match headless::reconcile and the server endpoint.
+- S1 fixed: the DB lock was held during the server request (up to 120 s). `headless::reconcile` is split into `reconcile_local` (under the lock) and `reconcile_with_server` (without it).
+- M3/M4/M5 fixed: "Nothing to compare yet" when there are no calls; calls not uploaded yet are named; an old table is cleared on a new check.
+- Noted: server errors (401, 404 from an old server) are shown raw.

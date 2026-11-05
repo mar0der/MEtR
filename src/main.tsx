@@ -1364,6 +1364,92 @@ function ProjectManager(props: {
   );
 }
 
+type ReconcileRow = {
+  provider: string;
+  local_events: number;
+  local_synced: number;
+  pending: number;
+  server_events: number;
+  server_minus_synced: number;
+};
+type ReconcileResult = {
+  providers: ReconcileRow[];
+  duplicates_on_this_device: { provider_id: string; lines: number; extra_rows: number }[];
+  duplicates_across_devices: { provider_id: string; lines: number; rows: number }[];
+};
+
+function ServerCheck() {
+  const [result, setResult] = useState<ReconcileResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const run = async () => {
+    setLoading(true);
+    setError(null);
+    setResult(null);
+    try {
+      setResult(await api<ReconcileResult>("reconcile_with_server"));
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+  const allAgree = result?.providers.every((row) => row.server_minus_synced === 0);
+  const waiting = result?.providers.reduce((sum, row) => sum + row.pending, 0) ?? 0;
+  return (
+    <div className="server-check">
+      <div className="form-row">
+        <button className="secondary-button" onClick={run} disabled={loading}>
+          {loading ? "Checking..." : "Check against server"}
+        </button>
+      </div>
+      {error && <p style={{ color: "#e11d48" }}>{error}</p>}
+      {result && result.providers.length === 0 && <p>Nothing to compare yet: no model calls on this machine or the server.</p>}
+      {result && result.providers.length > 0 && (
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>On this machine</th>
+                <th>Uploaded</th>
+                <th>Waiting</th>
+                <th>On server</th>
+                <th>Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {result.providers.map((row) => (
+                <tr key={row.provider}>
+                  <td>{providerLabel(row.provider)}</td>
+                  <td>{row.local_events.toLocaleString()}</td>
+                  <td>{row.local_synced.toLocaleString()}</td>
+                  <td>{row.pending.toLocaleString()}</td>
+                  <td>{row.server_events.toLocaleString()}</td>
+                  <td style={{ color: row.server_minus_synced === 0 ? undefined : "#b45309" }}>
+                    {row.server_minus_synced > 0 ? "+" : ""}
+                    {row.server_minus_synced.toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p style={{ fontSize: "0.9em" }}>
+            {allAgree
+              ? "The server holds exactly the calls uploaded from this machine."
+              : "Difference = on server minus uploaded. Positive: the server keeps rows this machine has since removed (e.g. duplicates cleaned up locally). Negative: uploads missing."}
+            {waiting > 0 ? ` ${waiting.toLocaleString()} call(s) on this machine are not uploaded yet.` : ""}
+            {" "}
+            {result.duplicates_on_this_device.length === 0
+              ? "No duplicate lines for this machine on the server."
+              : `Duplicate lines on the server for this machine: ${result.duplicates_on_this_device.map((d) => `${providerLabel(d.provider_id)} ${d.extra_rows}`).join(", ")}.`}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function StartAtLogin() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1456,6 +1542,7 @@ function SettingsView(props: {
             <p><strong>Pending model calls:</strong> {props.syncStatus.pending_events}</p>
             <p style={{ fontSize: "0.9em" }}>New calls are scanned and uploaded every 5 minutes while METR runs, also when its window is minimized.</p>
             <StartAtLogin />
+            <ServerCheck />
             {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0) > 0 && (
               <p style={{ color: "#e11d48" }}><strong>Sync errors:</strong> {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0)} event(s) failed to upload; retried on the next sync</p>
             )}
