@@ -15,6 +15,11 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Fixed 2026-11-05: Codex calls counted twice after a rollout rewrite (server 87472d2, desktop/CLI 26.45.0)
+- **Codex rewrites some rollout files after METR read them** (seen on the Mac: a call imported 2026-08-04 at byte 2,253,522 came back on 2026-09-08 at byte 2,511,080, same ms timestamp and tokens, slightly different line). Dedupe was by raw-line hash, so the call was stored and uploaded twice.
+  - Server (prod, 2026-11-05): **80,795 extra Codex rows, $6,580.05 of API value** (Mac 32,178 / $3,080.50; NX64 20,500 / $1,618.71; DESKTOP-PG7TRK4 26,864 / $1,835.78; macos-m1.local 1,169 / $44.32; macos-Petars-MacBook-Air.local 84 / $0.74). the20th and the18th: none.
+  - Fixed: server ingest skips a Codex call already stored for the device (same second + token counts); `metr:events:dedupe-codex` reports the copies and with `--apply` backs them up and deletes them (**not run, waits for Petar**). Client: same-call lookup on import + startup clean-up of local copies (26.45.0).
+
 ## Fixed on `feat/sync-quarantine` (26.45.0, 2026-11-05)
 - **One event the server rejects blocked every later upload** (the batch failed, sync stopped, and the next sync sent the same batch first). Now: a 422 naming events sets exactly those aside; a 400/413/422 without an index halves the batch until the bad event is found. Set-aside events (`usage_events.sync_quarantined_at`, additive local column) are skipped, retried daily and on Full Resync, and shown in the app ("Set aside: N") and in `metr status`. More than 50 in one sync stops instead (likely a server problem). Auth, rate-limit and 5xx errors still stop and retry next sync as before.
 

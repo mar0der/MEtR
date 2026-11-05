@@ -1983,6 +1983,7 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         CREATE INDEX IF NOT EXISTS idx_usage_events_provider ON usage_events(provider_id);
         CREATE INDEX IF NOT EXISTS idx_usage_events_provider_request ON usage_events(provider_id, request_id);
         CREATE INDEX IF NOT EXISTS idx_usage_events_provider_raw_hash ON usage_events(provider_id, raw_record_hash);
+        CREATE INDEX IF NOT EXISTS idx_usage_events_provider_timestamp ON usage_events(provider_id, timestamp);
         CREATE INDEX IF NOT EXISTS idx_usage_events_project ON usage_events(project_id);
         CREATE INDEX IF NOT EXISTS idx_usage_events_model ON usage_events(model);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_events_dedupe ON usage_events(id);
@@ -2072,6 +2073,22 @@ fn cleanup_known_bad_imports(conn: &Connection) -> rusqlite::Result<()> {
             ) AS copy_number
             FROM usage_events
             WHERE parser_id = 'codex' AND raw_record_hash IS NOT NULL
+          ) WHERE copy_number > 1
+        );
+
+        -- Codex rewrote a rollout after it was read: the same call came back at
+        -- another offset with a slightly different line. Same timestamp and
+        -- token counts = same call; keep the first row.
+        DELETE FROM usage_events
+        WHERE parser_id = 'codex' AND id IN (
+          SELECT id FROM (
+            SELECT id, ROW_NUMBER() OVER (
+              PARTITION BY provider_id, timestamp, input_tokens, cached_input_tokens,
+                           output_tokens, reasoning_tokens
+              ORDER BY created_at, id
+            ) AS copy_number
+            FROM usage_events
+            WHERE parser_id = 'codex'
           ) WHERE copy_number > 1
         );
 
@@ -3964,6 +3981,14 @@ const CODEX_LEGACY_EVENT_SQL: &str = "SELECT id FROM usage_events
      ORDER BY created_at, id
      LIMIT 1";
 
+/// The same Codex call after a rollout rewrite: a different line, but the same
+/// timestamp and token counts.
+const CODEX_SAME_CALL_SQL: &str = "SELECT id FROM usage_events
+     WHERE provider_id = ?1 AND timestamp = ?2 AND input_tokens = ?3 AND cached_input_tokens = ?4
+       AND output_tokens = ?5 AND reasoning_tokens = ?6 AND id != ?7 AND parser_id = 'codex'
+     ORDER BY created_at, id
+     LIMIT 1";
+
 const CLAUDE_LEGACY_EVENT_SQL: &str = "SELECT id FROM usage_events
      WHERE provider_id = ?1 AND request_id = ?2
      ORDER BY CASE WHEN source_file_path LIKE '%--claude-worktrees-%' THEN 1 ELSE 0 END,
@@ -3980,10 +4005,29 @@ fn find_legacy_event_id(
     if source.parser_id == "codex" {
         // The same rollout line reappears when Codex archives a session or
         // compresses it to `.jsonl.zst`, and when two Codex homes overlap.
-        return conn
+        let same_line: Option<String> = conn
             .query_row(
                 CODEX_LEGACY_EVENT_SQL,
                 params![event.provider_id, event.raw_record_hash, id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(to_string)?;
+        if same_line.is_some() {
+            return Ok(same_line);
+        }
+        return conn
+            .query_row(
+                CODEX_SAME_CALL_SQL,
+                params![
+                    event.provider_id,
+                    event.timestamp,
+                    event.input_tokens,
+                    event.cached_input_tokens,
+                    event.output_tokens,
+                    event.reasoning_tokens,
+                    id
+                ],
                 |row| row.get(0),
             )
             .optional()
@@ -6289,6 +6333,59 @@ mod codex_tests {
             scan_source(&conn, &source, true).unwrap();
             assert_eq!(token_rows(&conn).len(), 3);
         }
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn rewritten_rollout_does_not_import_the_same_calls_again() {
+        let conn = conn();
+        let home = temp_root("codex-rewrite");
+        let plain = home.join("sessions").join(ROLLOUT);
+        fs::create_dir_all(plain.parent().unwrap()).unwrap();
+        let text = fs::read_to_string(fixture(".jsonl")).unwrap();
+        fs::write(&plain, &text).unwrap();
+        let source = codex_source(&home);
+        scan_source(&conn, &source, true).unwrap();
+        let first = token_rows(&conn);
+        assert_eq!(first.len(), 2);
+
+        // Codex rewrites the file: an extra record up front shifts every offset,
+        // and the token_count lines gain a field (new raw hash), same calls.
+        let rewritten = format!(
+            "{{\"timestamp\":\"2026-04-01T00:00:00.000Z\",\"type\":\"world_state\",\"payload\":{{}}}}\n{}",
+            text.lines()
+                .map(|l| if l.contains("\"token_count\"") { l.replacen("{\"timestamp\"", "{\"rewritten\":true,\"timestamp\"", 1) } else { l.to_string() })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        );
+        assert_ne!(rewritten, text);
+        fs::write(&plain, &rewritten).unwrap();
+        scan_source(&conn, &source, true).unwrap();
+        assert_eq!(token_rows(&conn).len(), 2);
+
+        // Copies already stored by an older version are removed at startup.
+        let id: String = conn
+            .query_row("SELECT id FROM usage_events ORDER BY timestamp LIMIT 1", [], |r| r.get(0))
+            .unwrap();
+        conn.execute(
+            "CREATE TEMP TABLE copy AS SELECT * FROM usage_events WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "UPDATE copy SET id = 'old-copy', raw_record_hash = 'other-hash', source_offset = 999999,
+                             created_at = '2999-01-01T00:00:00+00:00';
+             INSERT INTO usage_events SELECT * FROM copy;",
+        )
+        .unwrap();
+        assert_eq!(token_rows(&conn).len(), 3);
+        cleanup_known_bad_imports(&conn).unwrap();
+        assert_eq!(token_rows(&conn).len(), 2);
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM usage_events WHERE id = 'old-copy'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, 0);
         fs::remove_dir_all(home).unwrap();
     }
 
