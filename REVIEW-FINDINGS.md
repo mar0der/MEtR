@@ -96,3 +96,9 @@ Noted, not changed: M4 daily retries count toward the unnamed cap again (converg
 Re-review (Claude subagent): S1, S2, M3, M6, M7 confirmed fixed; no infinite loop. New and fixed:
 - R1 An unnamed bad event that is the oldest pending one stayed stuck (every split contains it; no smaller batch can succeed first). Now it is set aside provisionally and kept aside only if a later batch succeeds; after 3 unnamed refusals in a row with nothing accepted, sync stops and puts them back (server problem). Test `oldest_bad_event_unnamed_is_set_aside_once_others_upload`.
 - R4 A failed sync now also shows how many were set aside.
+
+## 2026-11-05 — feat/sync-quarantine: Codex rewrite dedupe in the scanner (Claude subagent)
+No blocking findings; no realistic false positives (missing timestamps get a unique now(); re-emits keep their own timestamp; zst twins and overlapping homes still go through the raw-hash path first).
+- S1 fixed: the copy clean-up ran on every start (~0.4 s full-table sort while holding the DB lock). Now a one-time job recorded in `maintenance_done`; import prevents new copies.
+- M3 fixed: test now also checks that a real new call is still imported by an incremental scan, and that the one-time job does not run again.
+- Noted: key is per provider, not per session (as on the server); adding conversation_id would be stricter. Not done.

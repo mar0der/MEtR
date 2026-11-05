@@ -2057,6 +2057,7 @@ fn seed_defaults(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 fn cleanup_known_bad_imports(conn: &Connection) -> rusqlite::Result<()> {
+    run_once(conn, "codex-rewrite-copies-2026-11", CODEX_REWRITE_COPIES_SQL)?;
     conn.execute_batch(
         "
         DELETE FROM usage_events
@@ -2076,23 +2077,6 @@ fn cleanup_known_bad_imports(conn: &Connection) -> rusqlite::Result<()> {
           ) WHERE copy_number > 1
         );
 
-        -- Codex rewrote a rollout after it was read: the same call came back at
-        -- another offset with a slightly different line. Same timestamp and
-        -- token counts = same call; keep the first row.
-        DELETE FROM usage_events
-        WHERE parser_id = 'codex' AND id IN (
-          SELECT id FROM (
-            SELECT id, ROW_NUMBER() OVER (
-              PARTITION BY provider_id, timestamp, input_tokens, cached_input_tokens,
-                           output_tokens, reasoning_tokens, cache_write_tokens,
-                           cache_read_tokens, unknown_tokens
-              ORDER BY created_at, id
-            ) AS copy_number
-            FROM usage_events
-            WHERE parser_id = 'codex'
-          ) WHERE copy_number > 1
-        );
-
         DELETE FROM conversations
         WHERE id NOT IN (
           SELECT DISTINCT conversation_id FROM usage_events WHERE conversation_id IS NOT NULL
@@ -2104,6 +2088,45 @@ fn cleanup_known_bad_imports(conn: &Connection) -> rusqlite::Result<()> {
         );
         ",
     )
+}
+
+/// Codex rewrote a rollout after it was read: the same call came back at another
+/// offset with a slightly different line. Same timestamp and token counts =
+/// same call; keep the first row. Import now checks this, so it runs once.
+const CODEX_REWRITE_COPIES_SQL: &str = "
+    DELETE FROM usage_events
+    WHERE parser_id = 'codex' AND id IN (
+      SELECT id FROM (
+        SELECT id, ROW_NUMBER() OVER (
+          PARTITION BY provider_id, timestamp, input_tokens, cached_input_tokens,
+                       output_tokens, reasoning_tokens, cache_write_tokens,
+                       cache_read_tokens, unknown_tokens
+          ORDER BY created_at, id
+        ) AS copy_number
+        FROM usage_events
+        WHERE parser_id = 'codex'
+      ) WHERE copy_number > 1
+    );";
+
+/// Runs a one-time clean-up and records it, so later starts skip it.
+fn run_once(conn: &Connection, name: &str, sql: &str) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS maintenance_done (name TEXT PRIMARY KEY, done_at TEXT NOT NULL);",
+    )?;
+    let done: bool = conn
+        .query_row("SELECT 1 FROM maintenance_done WHERE name = ?1", params![name], |_| Ok(true))
+        .optional()?
+        .unwrap_or(false);
+    if done {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(sql)?;
+    tx.execute(
+        "INSERT INTO maintenance_done (name, done_at) VALUES (?1, ?2)",
+        params![name, now()],
+    )?;
+    tx.commit()
 }
 
 fn recalculate_event_costs(conn: &Connection) -> rusqlite::Result<()> {
@@ -6387,6 +6410,18 @@ mod codex_tests {
         assert_eq!(token_rows(&conn).len(), 3);
         cleanup_known_bad_imports(&conn).unwrap();
         assert_eq!(token_rows(&conn).len(), 2);
+        // Done once: later starts skip the job (import already prevents copies).
+        conn.execute_batch("INSERT INTO usage_events SELECT * FROM copy;").unwrap();
+        cleanup_known_bad_imports(&conn).unwrap();
+        assert_eq!(token_rows(&conn).len(), 3);
+        conn.execute("DELETE FROM usage_events WHERE id = 'old-copy'", []).unwrap();
+
+        // A real new call appended (new total and timestamp) is still imported,
+        // also by an incremental scan.
+        let next = text.lines().nth(9).unwrap().replace("25000", "26000").replace("09.100Z", "20.000Z");
+        fs::write(&plain, format!("{rewritten}{next}\n")).unwrap();
+        scan_source(&conn, &source, false).unwrap();
+        assert_eq!(token_rows(&conn).len(), 3);
         let kept: i64 = conn
             .query_row("SELECT COUNT(*) FROM usage_events WHERE id = 'old-copy'", [], |r| r.get(0))
             .unwrap();
