@@ -460,40 +460,14 @@ function App() {
       };
     };
 
-    const startRescanLoop = () => {
-      let running = false;
-      let timeoutId: number | undefined;
-      const tick = async () => {
-        if (document.hidden || running) {
-          timeoutId = window.setTimeout(tick, 300_000);
-          return;
-        }
-        running = true;
-        try {
-          await api("rescan_all");
-          const synced = await autoSync();
-          if (synced) setStatus(`Background sync:${synced}`);
-          await refresh(false);
-        } catch {
-          // Keep background polling quiet in the UI.
-        } finally {
-          running = false;
-          timeoutId = window.setTimeout(tick, 300_000);
-        }
-      };
-      timeoutId = window.setTimeout(tick, 300_000);
-      return () => {
-        if (timeoutId) window.clearTimeout(timeoutId);
-      };
-    };
+    // Scanning and uploading in the background run in the app itself (Rust),
+    // every 5 minutes, also while this window is hidden or minimized.
 
     const stopRefresh = startRefreshLoop();
-    const stopRescan = startRescanLoop();
 
     return () => {
       window.clearTimeout(updateCheckId);
       stopRefresh();
-      stopRescan();
     };
   }, []);
 
@@ -1390,6 +1364,32 @@ function ProjectManager(props: {
   );
 }
 
+function StartAtLogin() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api<boolean>("get_autostart").then(setEnabled).catch((e) => setError(message(e)));
+  }, []);
+  const toggle = async () => {
+    if (enabled === null) return;
+    try {
+      setEnabled(await api<boolean>("set_autostart", { enabled: !enabled }));
+      setError(null);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  return (
+    <div className="form-row">
+      <label>
+        <input type="checkbox" checked={enabled ?? false} disabled={enabled === null} onChange={toggle} />{" "}
+        Start METR at login (minimized), so usage is tracked without opening it
+      </label>
+      {error && <p style={{ color: "#e11d48" }}>{error}</p>}
+    </div>
+  );
+}
+
 function SettingsView(props: {
   sources: Source[];
   detected: DetectedSource[];
@@ -1454,6 +1454,8 @@ function SettingsView(props: {
             <p><strong>Last sync:</strong> {date(props.syncStatus.last_sync_at)}</p>
             <p><strong>Last attempt:</strong> {date(props.syncStatus.last_sync_attempt_at)}</p>
             <p><strong>Pending model calls:</strong> {props.syncStatus.pending_events}</p>
+            <p style={{ fontSize: "0.9em" }}>New calls are scanned and uploaded every 5 minutes while METR runs, also when its window is minimized.</p>
+            <StartAtLogin />
             {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0) > 0 && (
               <p style={{ color: "#e11d48" }}><strong>Sync errors:</strong> {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0)} event(s) failed to upload; retried on the next sync</p>
             )}

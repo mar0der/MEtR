@@ -2110,23 +2110,23 @@ const CODEX_REWRITE_COPIES_SQL: &str = "
 
 /// Runs a one-time clean-up and records it, so later starts skip it.
 fn run_once(conn: &Connection, name: &str, sql: &str) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    if first_run_of(&tx, name)? {
+        tx.execute_batch(sql)?;
+    }
+    tx.commit()
+}
+
+/// True the first time it is called with `name` on this database, then false.
+fn first_run_of(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS maintenance_done (name TEXT PRIMARY KEY, done_at TEXT NOT NULL);",
     )?;
-    let done: bool = conn
-        .query_row("SELECT 1 FROM maintenance_done WHERE name = ?1", params![name], |_| Ok(true))
-        .optional()?
-        .unwrap_or(false);
-    if done {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    tx.execute_batch(sql)?;
-    tx.execute(
-        "INSERT INTO maintenance_done (name, done_at) VALUES (?1, ?2)",
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO maintenance_done (name, done_at) VALUES (?1, ?2)",
         params![name, now()],
     )?;
-    tx.commit()
+    Ok(inserted == 1)
 }
 
 fn recalculate_event_costs(conn: &Connection) -> rusqlite::Result<()> {

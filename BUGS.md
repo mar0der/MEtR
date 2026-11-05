@@ -15,6 +15,10 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Fixed 2026-11-05: desktop tracked nothing unless its window was open and visible (26.45.0)
+- Seen on the Mac (2026-11-05): METR was not running (no process), Claude Code logs were written up to 09:47 today, last server check-in Nov 1 11:42. All scanning and uploading lived in the UI loop, which skips while the window is hidden or minimized (`document.hidden`), and there was no start-at-login.
+- Fixed: a background thread in the app scans every 5 minutes and uploads new calls (or checks in hourly), whatever the window state; "Start METR at login (minimized)" in Settings, on by default once (tauri-plugin-autostart 2.5.1, pinned so Tauri stays 2.11.1). The UI's 5-minute loop is removed.
+
 ## Fixed 2026-11-05: Codex calls counted twice after a rollout rewrite (server 87472d2, desktop/CLI 26.45.0)
 - **Codex rewrites some rollout files after METR read them** (seen on the Mac: a call imported 2026-08-04 at byte 2,253,522 came back on 2026-09-08 at byte 2,511,080, same ms timestamp and tokens, slightly different line). Dedupe was by raw-line hash, so the call was stored and uploaded twice.
   - Server (prod, 2026-11-05): **80,795 extra Codex rows, $6,580.05 of API value** (Mac 32,178 / $3,080.50; NX64 20,500 / $1,618.71; DESKTOP-PG7TRK4 26,864 / $1,835.78; macos-m1.local 1,169 / $44.32; macos-Petars-MacBook-Air.local 84 / $0.74). the20th and the18th: none.
