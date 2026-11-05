@@ -133,12 +133,14 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
   - **`--apply` NOT run; waits for Petar's OK.** It backs up to `storage/app/backups/codex-rewrite-dupes-*.jsonl` first; `--restore=<file>` undoes it.
 - Cause (verified on the Mac, read-only): Codex rewrites rollout files after METR read them. The same token_count line comes back at a new offset with a different line hash.
 
-**Merged on `feat/sync-quarantine` → 26.45.0 (desktop + CLI; NOT tagged yet):**
+**Released 26.45.0** (tag `v26.45.0` on `c71c283`, pushed 12:45 Dubai; desktop + CLI). The20th runs the 26.45.0 CLI (local = server exactly: 18,056 Claude / 48,336 Codex). Contents:
 - Set aside events the server rejects (named in a 422, or isolated by splitting), so one bad event no longer blocks later uploads. Retried daily and on Full Resync; shown in Settings and `metr status`. Three review rounds.
 - Codex rewrite copies: import looks up the same call (timestamp + token columns); a one-time startup job removes local copies.
+- "Check against server" in Settings (PLAN M3.3, desktop view of `metr reconcile`).
 - Background tracking: scan + upload every 5 min in a Rust thread, also while the window is hidden or minimized (the UI loop stopped then). "Start METR at login (minimized)", on by default once (tauri-plugin-autostart 2.5.1, pinned; Tauri stays 2.11.1).
 
 **Found, not code:**
+- Codex `exec --json` handoffs (Mac, 23 threads) all have rollout files, so they are already counted. Closed.
 - **The Mac is not running METR** (no process). Claude Code logs were written up to today 09:47; the server last saw the Mac on Nov 1 11:42 (26.44.1). Petar: open METR on the Mac.
 - the18th: 203 newer Codex session files contain no token_count. My guess, not verified: a daily 03:00 job that gets no model reply. the18th local = server (589).
 - No cross-device duplicates (exact timestamp + tokens across all devices).
