@@ -2084,7 +2084,8 @@ fn cleanup_known_bad_imports(conn: &Connection) -> rusqlite::Result<()> {
           SELECT id FROM (
             SELECT id, ROW_NUMBER() OVER (
               PARTITION BY provider_id, timestamp, input_tokens, cached_input_tokens,
-                           output_tokens, reasoning_tokens
+                           output_tokens, reasoning_tokens, cache_write_tokens,
+                           cache_read_tokens, unknown_tokens
               ORDER BY created_at, id
             ) AS copy_number
             FROM usage_events
@@ -3985,7 +3986,8 @@ const CODEX_LEGACY_EVENT_SQL: &str = "SELECT id FROM usage_events
 /// timestamp and token counts.
 const CODEX_SAME_CALL_SQL: &str = "SELECT id FROM usage_events
      WHERE provider_id = ?1 AND timestamp = ?2 AND input_tokens = ?3 AND cached_input_tokens = ?4
-       AND output_tokens = ?5 AND reasoning_tokens = ?6 AND id != ?7 AND parser_id = 'codex'
+       AND output_tokens = ?5 AND reasoning_tokens = ?6 AND cache_write_tokens = ?7
+       AND cache_read_tokens = ?8 AND unknown_tokens = ?9 AND id != ?10 AND parser_id = 'codex'
      ORDER BY created_at, id
      LIMIT 1";
 
@@ -4026,6 +4028,9 @@ fn find_legacy_event_id(
                     event.cached_input_tokens,
                     event.output_tokens,
                     event.reasoning_tokens,
+                    event.cache_write_tokens,
+                    event.cache_read_tokens,
+                    event.unknown_tokens,
                     id
                 ],
                 |row| row.get(0),
