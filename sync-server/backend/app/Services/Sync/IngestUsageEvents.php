@@ -286,8 +286,19 @@ class IngestUsageEvents
         ]);
     }
 
-    /** Token fields that, with device and timestamp, identify one Codex call. */
-    public const CODEX_CALL_FIELDS = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_tokens'];
+    /** Token columns that, with device and timestamp, identify one Codex call (column => payload key). */
+    public const CODEX_CALL_TOKENS = [
+        'input_tokens' => 'input',
+        'cached_input_tokens' => 'cached_input',
+        'output_tokens' => 'output',
+        'reasoning_tokens' => 'reasoning',
+        'cache_write_tokens' => 'cache_write',
+        'cache_read_tokens' => 'cache_read',
+        'unknown_tokens' => 'unknown',
+    ];
+
+    public const CODEX_CALL_FIELDS = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_tokens',
+        'cache_write_tokens', 'cache_read_tokens', 'unknown_tokens'];
 
     private static function isCodexRewriteCopy(Device $device, array $event): bool
     {
@@ -295,16 +306,15 @@ class IngestUsageEvents
             return false;
         }
         $tokens = $event['tokens'] ?? [];
-
-        return UsageEvent::where('user_id', $device->user_id)
+        $query = UsageEvent::where('user_id', $device->user_id)
             ->where('provider_id', 'openai')
             ->where('timestamp', Carbon::parse($event['timestamp']))
-            ->where('device_id', $device->id)
-            ->where('input_tokens', (int) ($tokens['input'] ?? 0))
-            ->where('cached_input_tokens', (int) ($tokens['cached_input'] ?? 0))
-            ->where('output_tokens', (int) ($tokens['output'] ?? 0))
-            ->where('reasoning_tokens', (int) ($tokens['reasoning'] ?? 0))
-            ->exists();
+            ->where('device_id', $device->id);
+        foreach (self::CODEX_CALL_TOKENS as $column => $key) {
+            $query->where($column, (int) ($tokens[$key] ?? 0));
+        }
+
+        return $query->exists();
     }
 
     private static ?bool $oneHourColumn = null;

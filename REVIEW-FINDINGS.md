@@ -84,3 +84,12 @@ No blocking findings (no deadlock: sync_now drops its first lock before the bloc
 - No blocking findings. Fix complete; no other reserved-word aliases in backend raw SQL; JSON shape unchanged (client reads only `duplicates.same_device[].device_id`).
 - Minor, fixed: test script now exits with a clear message if MySQL is not ready.
 - Minor, checked, no change: `orderByRaw(... .$direction)` in WebController is safe (`dashboardTableSort` limits it to asc/desc).
+
+## 2026-11-05 — branch fix/codex-rewrite-dupes (Claude subagent)
+Ingest check: no findings (index (user_id, provider_id, timestamp) used; seconds/timezone consistent; Full Resync with both copies in one batch keeps one).
+Fixed:
+- B1 (blocking) `--apply` used offset pagination; an upload mid-scan could make a unique row look like its own copy and delete it (reproduced by the reviewer). Now one `ROW_NUMBER()/FIRST_VALUE() OVER (PARTITION BY …)` statement picks the extras from one snapshot.
+- S2 Backup used `json_encode` without a check; now `JSON_THROW_ON_ERROR`, written line by line, and the backup's ids must equal the rows to delete before anything is deleted.
+- S3 Restore skips rows already present by id or (device_id, source_event_id), or whose device is gone, and reports them, instead of failing the whole restore.
+- M4 The call key now includes cache_write, cache_read and unknown tokens (total-only Codex lines keep all four main counts at 0).
+Noted: M8 after Full Resync, client changes to the kept call are skipped as duplicates (totals stay right). `--apply` best run at a quiet time.
