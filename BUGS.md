@@ -15,10 +15,15 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Fixed on `feat/sync-quarantine` (26.45.0, 2026-11-05)
+- **One event the server rejects blocked every later upload** (the batch failed, sync stopped, and the next sync sent the same batch first). Now: a 422 naming events sets exactly those aside; a 400/413/422 without an index halves the batch until the bad event is found. Set-aside events (`usage_events.sync_quarantined_at`, additive local column) are skipped, retried daily and on Full Resync, and shown in the app ("Set aside: N") and in `metr status`. More than 50 in one sync stops instead (likely a server problem). Auth, rate-limit and 5xx errors still stop and retry next sync as before.
+
 ## Fixed on `fix/reconcile-mysql` (2026-11-05)
 - **`GET /api/v1/sync/reconcile` returned 500 on production since it was deployed**: the SQL alias `lines` is a reserved word in MySQL (tests ran on SQLite, which accepts it). `metr reconcile` always failed. Fixed: alias `line_count` (JSON key unchanged). Proven with `scripts/test-backend-mysql.sh` (old code fails there with the same 1064 error as production).
 
 ## Open
+- **Server keeps rows a device no longer has** (found 2026-11-05): the Mac's local DB has 86,434 Codex calls, the server 87,588 for that device. The 1,154 server-only rows (Apr–Oct, 99.2M input tokens ≈ 0.8%, mostly uploaded 2026-09-13 by old versions) match no local raw-line hash; 913 have a twin on the server with the same timestamp and tokens, so most look like Codex repeated totals that old clients counted and later local clean-ups removed. The server has no way to exclude such rows from totals. Proposal for Petar: an additive `superseded_at` flag set by `metr reconcile` from the device's own id list (undoable), excluded from dashboards. Not done (touches ~35 dashboard queries).
+- **Server-side same-device duplicates:** macos-m1.local (stale, May) has 12 Codex raw lines stored twice (12 extra rows). Reported only.
 - **Desktop: newest-call line can show the scan time** for records without a timestamp (they fall back to now()). Display only.
 - **Claude Code inside WSL is not scanned** by the Windows app (only `%USERPROFILE%` and `%LOCALAPPDATA%\ClaudeCode`). Unknown whether NX64 uses WSL.
 - **Codex `exec --json` handoff outputs** (`~/.codex/handoffs/*`, `turn.completed` usage) are not counted; Mac has 33 such files from 2026-09-01. Probably the same calls as rollouts; check before counting.

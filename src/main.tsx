@@ -189,6 +189,7 @@ type SyncStatus = {
   last_sync_attempt_at: string | null;
   pending_events: number;
   sync_error_count: number;
+  quarantined_count?: number;
   last_sync_error: string | null;
   sync_enabled: boolean;
   project_root: string | null;
@@ -1449,8 +1450,11 @@ function SettingsView(props: {
             <p><strong>Last sync:</strong> {date(props.syncStatus.last_sync_at)}</p>
             <p><strong>Last attempt:</strong> {date(props.syncStatus.last_sync_attempt_at)}</p>
             <p><strong>Pending model calls:</strong> {props.syncStatus.pending_events}</p>
-            {props.syncStatus.sync_error_count > 0 && (
-              <p style={{ color: "#e11d48" }}><strong>Sync errors:</strong> {props.syncStatus.sync_error_count} event(s) failed to upload</p>
+            {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0) > 0 && (
+              <p style={{ color: "#e11d48" }}><strong>Sync errors:</strong> {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0)} event(s) failed to upload; retried on the next sync</p>
+            )}
+            {(props.syncStatus.quarantined_count ?? 0) > 0 && (
+              <p style={{ color: "#b45309" }}><strong>Set aside:</strong> {props.syncStatus.quarantined_count} event(s) rejected by the server. The rest keep uploading; these are retried daily and on Full Resync.</p>
             )}
             {props.syncStatus.last_sync_error && (
               <p style={{ color: "#e11d48", fontSize: "0.9em", whiteSpace: "pre-wrap", wordBreak: "break-word" }}><strong>Last error:</strong> {props.syncStatus.last_sync_error}</p>
