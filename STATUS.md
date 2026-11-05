@@ -124,6 +124,28 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
 - M4: quarantine bad events, Claude desktop agent sessions, fast-mode support if seen.
 - Still waiting on Guardian: Grok Bot research, local-agent-mode-sessions sample, Mac `.claude-accounts` cleanup, Windows sweep.
 
+## 2026-11-05 11:15–15:00 — green light (Petar via Guardian): missing features
+**Shipped to production (backend, auto-deployed, verified: login 200, the20th sync, dashboard 200, Mac/NX64 unaffected):**
+- `fix/reconcile-mysql` (`62f2f5d`): `GET /api/v1/sync/reconcile` returned 500 on MySQL since it shipped (alias `lines` is reserved). `metr reconcile` works again. New `scripts/test-backend-mysql.sh` runs the backend suite on a throwaway MySQL (3 known test-side failures there, see BUGS).
+- `fix/codex-rewrite-dupes` (`87472d2`): server ingest skips a Codex call already stored for the device (same second + every token column) and `metr:events:dedupe-codex` (report by default).
+  - **Prod report:** 80,795 extra Codex rows, **$6,580.05** of API value. Mac 32,178 rows ($3,080.50), NX64 20,500 ($1,618.71), DESKTOP-PG7TRK4 26,864 ($1,835.78), m1.local 1,169 ($44.32), MacBook-Air.local 84 ($0.74).
+  - Codex goes from $17,128.66 to **$10,548.61** once they are removed.
+  - **`--apply` NOT run; waits for Petar's OK.** It backs up to `storage/app/backups/codex-rewrite-dupes-*.jsonl` first; `--restore=<file>` undoes it.
+- Cause (verified on the Mac, read-only): Codex rewrites rollout files after METR read them. The same token_count line comes back at a new offset with a different line hash.
+
+**Merged on `feat/sync-quarantine` → 26.45.0 (desktop + CLI; NOT tagged yet):**
+- Set aside events the server rejects (named in a 422, or isolated by splitting), so one bad event no longer blocks later uploads. Retried daily and on Full Resync; shown in Settings and `metr status`. Three review rounds.
+- Codex rewrite copies: import looks up the same call (timestamp + token columns); a one-time startup job removes local copies.
+- Background tracking: scan + upload every 5 min in a Rust thread, also while the window is hidden or minimized (the UI loop stopped then). "Start METR at login (minimized)", on by default once (tauri-plugin-autostart 2.5.1, pinned; Tauri stays 2.11.1).
+
+**Found, not code:**
+- **The Mac is not running METR** (no process). Claude Code logs were written up to today 09:47; the server last saw the Mac on Nov 1 11:42 (26.44.1). Petar: open METR on the Mac.
+- the18th: 203 newer Codex session files contain no token_count. My guess, not verified: a daily 03:00 job that gets no model reply. the18th local = server (589).
+- No cross-device duplicates (exact timestamp + tokens across all devices).
+- **My mistake:** a cross-device self-join I ran on prod MySQL at ~11:45 kept running after its tinker process was stopped. It loaded the DB until ~12:15, when I found and cancelled it (`KILL QUERY` on that one query; the DB was not restarted). Uploads were slow in that window (the20th: 45 s/batch). Lesson: read-only analysis now runs on an export on the20th, not as heavy joins on prod.
+
+**Report for Petar:** https://claude.ai/artifact/CpikA53pqm5NDRE6C3bTrP (source `docs/reconciliation-2026-11-05.html`).
+
 ## Mac cleanup: retire ~/.claude-accounts (for Guardian to run on the Mac, Petar approving)
 Petar decision 18:26: one Claude account now; METR scans only the real `~/.claude`. Do not run step 4 until steps 1–3 are clean.
 1. **Read-only checks**

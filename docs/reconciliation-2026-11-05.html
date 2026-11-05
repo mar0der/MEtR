@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>METR Usage Reconciliation</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Ledger layout: summary figures, then one table per question, numbers right-aligned in mono. */
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --ink: #1b2330;
+  --muted: #5b6676;
+  --line: #dde2e9;
+  --accent: #2f5bd3;
+  --warn: #b45309;
+  --warn-bg: #fff4e5;
+  --ok: #15803d;
+  --ok-bg: #eaf7ee;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11151b; --surface: #181e26; --ink: #e6eaf0; --muted: #9aa5b4; --line: #2a333f;
+    --accent: #7ea2ff; --warn: #f5a524; --warn-bg: #2b2112; --ok: #4ade80; --ok-bg: #13261a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11151b; --surface: #181e26; --ink: #e6eaf0; --muted: #9aa5b4; --line: #2a333f;
+  --accent: #7ea2ff; --warn: #f5a524; --warn-bg: #2b2112; --ok: #4ade80; --ok-bg: #13261a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--font-body); }
+main { max-width: 1080px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 28px; }
+h1 { font-size: 26px; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 18px; font-weight: 600; margin: 0 0 10px; text-wrap: balance; }
+p { margin: 0; max-width: 72ch; }
+.sub { color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 4px; }
+.tile .label { color: var(--muted); font-size: 13px; }
+.tile .value { font: 500 24px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; }
+.tile .note { font-size: 13px; color: var(--muted); }
+.tile.warn { border-color: var(--warn); background: var(--warn-bg); }
+section { display: grid; gap: 10px; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 14px; }
+th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+td.n, th.n { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+tr.total td { font-weight: 600; background: var(--bg); }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.pill.ok { color: var(--ok); background: var(--ok-bg); border-color: transparent; }
+.pill.warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+ul, ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 80ch; }
+code { font-family: var(--font-mono); font-size: 13px; }
+.small { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <header style="display:grid;gap:6px">
+    <h1>METR usage reconciliation</h1>
+    <p class="sub">Claude (Anthropic) and Codex (OpenAI) usage per machine, as stored on metr-sync, 5 Nov 2026 about 12:15 Dubai. Dollar figures are API list-price value (LiteLLM prices), not what the subscriptions cost.</p>
+  </header>
+
+  <div class="tiles">
+    <div class="tile"><span class="label">Claude, all machines</span><span class="value">$34,848.47</span><span class="note">241,580 calls. No duplicates found.</span></div>
+    <div class="tile warn"><span class="label">Codex, as stored today</span><span class="value">$17,128.66</span><span class="note">300,263 rows, of which 80,795 are copies of the same call</span></div>
+    <div class="tile"><span class="label">Codex, copies removed</span><span class="value">$10,548.61</span><span class="note">219,468 calls. Copies are $6,580.05 of the stored figure.</span></div>
+  </div>
+
+  <section>
+    <h2>What changed today</h2>
+    <ul>
+      <li><strong>Codex was overcounted by about 38%.</strong> Codex sometimes rewrites a session file after METR has read it. The same call then appears at a new place in the file with a slightly different line, and METR stored it a second time. On the Mac, the copies have the same millisecond timestamp and token counts as the original, in the same session file. The server now ignores such re-uploads. Removing the copies already stored waits for your OK (see below).</li>
+      <li><strong>METR was not running on your Mac.</strong> Claude Code there has been writing logs as recently as today 09:47, but the Mac last checked in on Nov 1. The desktop app tracked only while its window was open and visible. The next release (26.45.0) scans and uploads in the background and starts at login.</li>
+      <li><strong>The per-machine check (<code>metr reconcile</code>) works again.</strong> It had returned an error on the production database since it shipped (a MySQL reserved word). Fixed and deployed.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Per machine</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>Machine</th><th>Last call on server</th>
+          <th class="n">Claude calls</th><th class="n">Claude $</th>
+          <th class="n">Codex rows</th><th class="n">Codex copies</th><th class="n">Codex $ without copies</th><th>Local vs server</th>
+        </tr></thead>
+        <tbody>
+          <tr><td>Mac (MacBook Air 5, <code>macos-Petars-MacBook-Air-2.local</code>)</td><td>Claude Oct 30, Codex Oct 28</td><td class="n">111,496</td><td class="n">19,477.66</td><td class="n">87,588</td><td class="n">32,178</td><td class="n">3,605.88</td><td><span class="pill warn">Claude matches; app not running</span></td></tr>
+          <tr><td>NX64 (Windows, <code>windows-NX64-05258</code>)</td><td>Claude Nov 4, Codex Nov 3</td><td class="n">90,226</td><td class="n">11,222.36</td><td class="n">75,426</td><td class="n">20,500</td><td class="n">3,520.17</td><td><span class="pill">not reachable from the20th</span></td></tr>
+          <tr><td>the20th (<code>linux-the20th</code>)</td><td>today</td><td class="n">17,741</td><td class="n">1,653.02</td><td class="n">48,182</td><td class="n">0</td><td class="n">214.23</td><td><span class="pill ok">exact match</span></td></tr>
+          <tr><td>the18th (<code>linux-the18th</code>)</td><td>Codex Apr 19</td><td class="n">0</td><td class="n">0.00</td><td class="n">589</td><td class="n">0</td><td class="n">12.89</td><td><span class="pill ok">exact match</span></td></tr>
+          <tr><td>DESKTOP-PG7TRK4 (Windows, another METR login)</td><td>Sep 22</td><td class="n">22,074</td><td class="n">2,476.45</td><td class="n">60,096</td><td class="n">26,864</td><td class="n">2,180.14</td><td><span class="pill">last seen Oct 9</span></td></tr>
+          <tr><td>macos-m1.local (old, May)</td><td>Apr 17</td><td class="n">5</td><td class="n">0.00</td><td class="n">22,318</td><td class="n">1,169</td><td class="n">867.97</td><td><span class="pill">stale</span></td></tr>
+          <tr><td>macos-Petars-MacBook-Air.local (old, May)</td><td>May 13</td><td class="n">1</td><td class="n">0.00</td><td class="n">6,033</td><td class="n">84</td><td class="n">145.12</td><td><span class="pill">stale</span></td></tr>
+          <tr><td>Windows Desktop (another METR login)</td><td>Jun 7</td><td class="n">21</td><td class="n">9.32</td><td class="n">17</td><td class="n">0</td><td class="n">1.17</td><td><span class="pill">kept, as you asked</span></td></tr>
+          <tr><td><strong>son's MacBook Air</strong> (server name "Petar's MacBook Air", another METR login)</td><td>Jun 7</td><td class="n">16</td><td class="n">9.66</td><td class="n">14</td><td class="n">0</td><td class="n">1.04</td><td><span class="pill">kept, its own line</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small">Codex $ without copies = stored Codex $ minus the copies' $. The copy figures come from the server's own report (<code>metr:events:dedupe-codex</code>). No call appears on two machines: I compared every timestamp and token count across devices and found no match. The old Macs' rows are their own history, not copies of the current Mac.</p>
+  </section>
+
+  <section>
+    <h2>Totals with and without son's MacBook Air</h2>
+    <div class="scroll">
+      <table style="min-width:560px">
+        <thead><tr><th></th><th class="n">Claude calls</th><th class="n">Claude $</th><th class="n">Codex calls (no copies)</th><th class="n">Codex $ (no copies)</th></tr></thead>
+        <tbody>
+          <tr><td>All machines</td><td class="n">241,580</td><td class="n">34,848.47</td><td class="n">219,468</td><td class="n">10,548.61</td></tr>
+          <tr class="total"><td>Without son's MacBook Air</td><td class="n">241,564</td><td class="n">34,838.81</td><td class="n">219,454</td><td class="n">10,547.57</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small">Not included: Kimi, Cursor, Cline and Google rows that older versions uploaded (tracking is Claude and Codex only). They stay on the server untouched.</p>
+  </section>
+
+  <section>
+    <h2>How each machine was checked</h2>
+    <ul>
+      <li><strong>the20th:</strong> <code>metr reconcile</code> compares the local database with the server: 16,448 Claude and 47,793 Codex calls on both sides, with no duplicates.</li>
+      <li><strong>the18th:</strong> local and server both hold 589 Codex calls. The 203 newer Codex session files there (one a day, newest today 03:00) contain no token records at all. My guess, not verified: a scheduled Codex job that never gets a model reply.</li>
+      <li><strong>Mac:</strong> read-only look at its METR database. Claude: 111,496 calls on both sides, the same input and cache tokens, and output tokens 0.016% apart. Codex: 31,197 of its 86,434 local rows are rewrite copies ($3,017). The server holds another 1,154 rows from older versions that the Mac's own clean-ups have since removed.</li>
+      <li><strong>NX64, DESKTOP-PG7TRK4:</strong> server data only. They show the same copy pattern as the Mac.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>What I need from you</h2>
+    <ol>
+      <li><strong>OK to remove the 80,795 Codex copies on the server?</strong> The command first writes every removed row to a backup file on the18th and can put them back (<code>--restore</code>). Until then, dashboards keep showing Codex about $6.6k too high.</li>
+      <li><strong>Open METR on the Mac</strong> once. It will import the Claude Code work since Oct 30. With 26.45.0 it then starts at login by itself.</li>
+      <li><strong>Release 26.45.0</strong> (tag <code>v26.45.0</code>) when you're happy. It adds background tracking, start at login, Codex copy protection in the scanner, and "set aside" for events the server rejects, so one bad event can't stop all later uploads.</li>
+    </ol>
+  </section>
+</main>
+</body>
+</html>
