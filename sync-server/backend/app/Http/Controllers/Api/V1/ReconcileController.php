@@ -58,6 +58,7 @@ class ReconcileController extends Controller
                 'last_event' => $row->last_event,
             ]);
 
+        // `lines` is a reserved word in MySQL, so the SQL alias is line_count.
         // The same raw log line stored twice for one device: should be zero.
         $copies = UsageEvent::query()
             ->where('user_id', $userId)
@@ -67,11 +68,11 @@ class ReconcileController extends Controller
         $sameDevice = DB::query()
             ->fromSub($copies, 'd')
             ->groupBy('device_id', 'provider_id')
-            ->get(['device_id', 'provider_id', DB::raw('COUNT(*) as lines'), DB::raw('SUM(copies) - COUNT(*) as extra_rows')])
+            ->get(['device_id', 'provider_id', DB::raw('COUNT(*) as line_count'), DB::raw('SUM(copies) - COUNT(*) as extra_rows')])
             ->map(fn ($row) => [
                 'device_id' => $row->device_id,
                 'provider_id' => $row->provider_id,
-                'lines' => (int) $row->lines,
+                'lines' => (int) $row->line_count,
                 'extra_rows' => (int) $row->extra_rows,
             ]);
 
@@ -85,10 +86,10 @@ class ReconcileController extends Controller
         $crossDevice = DB::query()
             ->fromSub($shared, 's')
             ->groupBy('provider_id')
-            ->get(['provider_id', DB::raw('COUNT(*) as lines'), DB::raw('SUM(rows_count) as rows_count')])
+            ->get(['provider_id', DB::raw('COUNT(*) as line_count'), DB::raw('SUM(rows_count) as rows_count')])
             ->map(fn ($row) => [
                 'provider_id' => $row->provider_id,
-                'lines' => (int) $row->lines,
+                'lines' => (int) $row->line_count,
                 'rows' => (int) $row->rows_count,
             ]);
 

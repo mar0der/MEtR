@@ -15,8 +15,12 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Fixed on `fix/reconcile-mysql` (2026-11-05)
+- **`GET /api/v1/sync/reconcile` returned 500 on production since it was deployed**: the SQL alias `lines` is a reserved word in MySQL (tests ran on SQLite, which accepts it). `metr reconcile` always failed. Fixed: alias `line_count` (JSON key unchanged). Proven with `scripts/test-backend-mysql.sh` (old code fails there with the same 1064 error as production).
+
 ## Open
 - **Desktop: newest-call line can show the scan time** for records without a timestamp (they fall back to now()). Display only.
 - **Claude Code inside WSL is not scanned** by the Windows app (only `%USERPROFILE%` and `%LOCALAPPDATA%\ClaudeCode`). Unknown whether NX64 uses WSL.
 - **Codex `exec --json` handoff outputs** (`~/.codex/handoffs/*`, `turn.completed` usage) are not counted; Mac has 33 such files from 2026-09-01. Probably the same calls as rollouts; check before counting.
+- **On MySQL (`scripts/test-backend-mysql.sh`) 3 tests fail, all test-side:** PricingRealismTest spelled-differently (MySQL collation is case-insensitive, so the count query matches both spellings; the code under test behaves), ReportsTest favorites (MySQL JSON reorders keys, so the redirect URL has a different query order), SyncTest subscription idempotent (also fails on SQLite).
 - **Backend test suite has 9 pre-existing failures on SQLite** (found 2026-10-29 while adding the reconcile endpoint; not caused by it): DashboardTest ×3 (`GREATEST()` is MySQL-only, tests run on in-memory SQLite), RenewSubscriptionsTest ×3, SubscriptionsPageTest ×2, SyncTest::test_subscription_sync_is_idempotent (likely date-dependent). Production runs MySQL. Run with: `docker run --rm -v $PWD:/app -w /app -e CACHE_STORE=array php:8.4-cli php vendor/bin/phpunit` in sync-server/backend after `composer install`.
