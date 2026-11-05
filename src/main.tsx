@@ -348,7 +348,7 @@ function App() {
       setSyncLoading(true);
       const result = await api<SyncResult>("sync_now");
       return result.errors.length > 0
-        ? ` Upload failed: ${result.errors[0]}`
+        ? ` Upload failed: ${result.errors[0]}${setAsideText(result)}`
         : ` Uploaded ${result.uploaded} to the server.${setAsideText(result)}`;
     } catch (error) {
       return ` Upload failed: ${message(error)}`;
@@ -775,7 +775,7 @@ function App() {
       if (result.errors.length > 0) {
         const firstError = result.errors[0];
         const others = result.errors.length > 1 ? ` (+${result.errors.length - 1} more)` : "";
-        setStatus(`Sync failed: ${firstError}${others}`);
+        setStatus(`Sync failed: ${firstError}${others}${setAsideText(result)}`);
       } else {
         setStatus(`Synced ${result.uploaded} model call(s), ${result.subscriptions_uploaded} subscription(s).${setAsideText(result)}`);
       }
@@ -801,7 +801,7 @@ function App() {
       if (result.errors.length > 0) {
         const firstError = result.errors[0];
         const others = result.errors.length > 1 ? ` (+${result.errors.length - 1} more)` : "";
-        setStatus(`Full resync failed: ${firstError}${others}`);
+        setStatus(`Full resync failed: ${firstError}${others}${setAsideText(result)}`);
       } else {
         setStatus(`Full resync sent ${result.uploaded} event(s), ${result.subscriptions_uploaded} subscription(s).${setAsideText(result)}`);
       }

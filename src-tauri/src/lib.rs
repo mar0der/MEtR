@@ -1052,6 +1052,8 @@ const SYNC_BATCH_SIZE: usize = 250;
 /// More events found by splitting (the server did not name them) than this in
 /// one sync points at a server-side problem, so sync stops instead.
 const MAX_QUARANTINE_PER_SYNC: usize = 50;
+/// Unnamed refusals in a row, with no batch accepted, before sync treats it as a server problem.
+const MAX_UNPROVEN_IN_A_ROW: usize = 3;
 
 #[derive(Debug, PartialEq)]
 enum Rejection {
@@ -1325,6 +1327,10 @@ where
     let mut quarantined_now = 0usize;
     let mut unnamed_set_aside = 0usize;
     let mut split_batch_succeeded = false;
+    // Unnamed single refusals set aside before any batch succeeded in this
+    // sync: kept aside only if a later batch succeeds (then the server works
+    // and these events are the problem), put back otherwise.
+    let mut unproven: Vec<String> = Vec::new();
 
     loop {
         let mut stmt = conn
@@ -1451,6 +1457,7 @@ where
             if batch_limit < SYNC_BATCH_SIZE {
                 split_batch_succeeded = true;
             }
+            unproven.clear();
             batch_limit = (batch_limit * 2).min(SYNC_BATCH_SIZE);
             eprintln!("[Sync] Batch {} uploaded successfully ({} events). Total: {}/{}", batch_count, events.len(), total_uploaded, total_pending);
             progress(total_uploaded, total_pending);
@@ -1460,21 +1467,23 @@ where
             let bad = match classify_rejection(status.as_u16(), &body, events.len()) {
                 Rejection::Events(bad) => Some(bad),
                 Rejection::Unnamed(reason) => {
-                    if split_batch_succeeded && unnamed_set_aside < MAX_QUARANTINE_PER_SYNC {
-                        unnamed_set_aside += 1;
-                        Some(vec![(0, reason)])
-                    } else {
-                        if split_batch_succeeded {
-                            let error_msg = format!(
-                                "The server refused more than {MAX_QUARANTINE_PER_SYNC} events without naming them (HTTP {status}); stopped without setting more aside: {}",
-                                truncate_chars(&body, 500)
-                            );
-                            eprintln!("[Sync] {}", error_msg);
-                            errors.push(error_msg);
-                            break;
-                        }
-                        None
+                    if unnamed_set_aside >= MAX_QUARANTINE_PER_SYNC || unproven.len() >= MAX_UNPROVEN_IN_A_ROW {
+                        let error_msg = format!(
+                            "The server refused {} events in a row without naming them (HTTP {status}); this looks like a server problem, stopped: {}",
+                            if unproven.len() >= MAX_UNPROVEN_IN_A_ROW { unproven.len() + 1 } else { unnamed_set_aside + 1 },
+                            truncate_chars(&body, 500)
+                        );
+                        eprintln!("[Sync] {}", error_msg);
+                        errors.push(error_msg);
+                        break;
                     }
+                    unnamed_set_aside += 1;
+                    if !split_batch_succeeded {
+                        if let Some(id) = events[0].get("source_event_id").and_then(|v| v.as_str()) {
+                            unproven.push(id.to_string());
+                        }
+                    }
+                    Some(vec![(0, reason)])
                 }
                 Rejection::Split => {
                     batch_limit = (events.len() / 2).max(1);
@@ -1517,6 +1526,19 @@ where
         }
     }
 
+    if !unproven.is_empty() {
+        // No batch succeeded after these were refused: not proven bad, put back.
+        let tx = conn.unchecked_transaction().map_err(to_string)?;
+        for id in &unproven {
+            tx.execute(
+                "UPDATE usage_events SET sync_quarantined_at = NULL WHERE id = ?1",
+                params![id],
+            )
+            .map_err(to_string)?;
+        }
+        tx.commit().map_err(to_string)?;
+        quarantined_now -= unproven.len();
+    }
     if quarantined_now > 0 {
         eprintln!("[Sync] {quarantined_now} event(s) were rejected by the server and set aside; retried daily and on Full Resync.");
     }
@@ -5236,6 +5258,20 @@ mod tests {
         // 20 refused → 10 ok → 10 refused → 5 refused → 2 ok → 3 refused → 1 ok → 2 refused → 1 bad → rest.
         let sent = batches.lock().unwrap().clone();
         assert!(sent.len() < 15, "{sent:?}");
+    }
+
+    #[test]
+    fn oldest_bad_event_unnamed_is_set_aside_once_others_upload() {
+        let (server, _) = fake_sync_server(true);
+        let mut ids: Vec<String> = (0..20).map(|n| format!("e{n:03}")).collect();
+        ids[0] = "e000-poison".into();
+        let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let conn = sync_test_conn(&server, &refs);
+
+        let result = perform_sync_with_token(&conn, "test-token", false, SyncPatience::ReturnQuickly, |_, _| {}).unwrap();
+        assert_eq!(result.uploaded, 19);
+        assert_eq!(result.set_aside, 1);
+        assert_eq!(unsynced(&conn), vec![("e000-poison".to_string(), true)]);
     }
 
     #[test]

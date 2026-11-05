@@ -93,3 +93,6 @@ No blocking findings. Fixed:
 - M6 Progress total no longer counts set-aside events that are not due.
 - M7 A successful upload clears `sync_quarantined_at`.
 Noted, not changed: M4 daily retries count toward the unnamed cap again (converges); M5 request volume with many unnamed refusals is bounded (desktop stops on 429); bad data causing a 500 is still a Stop (unchanged from before).
+Re-review (Claude subagent): S1, S2, M3, M6, M7 confirmed fixed; no infinite loop. New and fixed:
+- R1 An unnamed bad event that is the oldest pending one stayed stuck (every split contains it; no smaller batch can succeed first). Now it is set aside provisionally and kept aside only if a later batch succeeds; after 3 unnamed refusals in a row with nothing accepted, sync stops and puts them back (server problem). Test `oldest_bad_event_unnamed_is_set_aside_once_others_upload`.
+- R4 A failed sync now also shows how many were set aside.
