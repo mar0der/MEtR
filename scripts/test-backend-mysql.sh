@@ -11,10 +11,12 @@ cleanup() { docker rm -f "$db" >/dev/null 2>&1 || true; docker network rm "$net"
 trap cleanup EXIT
 docker network create "$net" >/dev/null
 docker run -d --name "$db" --network "$net" -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=metr_test mysql:8.4 >/dev/null
+ready=
 for _ in $(seq 1 60); do
-  docker exec "$db" mysql -uroot -ptest -e 'SELECT 1' metr_test >/dev/null 2>&1 && break
+  if docker exec "$db" mysql -uroot -ptest -e 'SELECT 1' metr_test >/dev/null 2>&1; then ready=1; break; fi
   sleep 2
 done
+[ -n "$ready" ] || { echo "MySQL did not become ready in 120 s" >&2; exit 1; }
 docker run --rm --network "$net" -v "$PWD:/app" -w /app \
   -e CACHE_STORE=array -e DB_CONNECTION=mysql -e DB_HOST="$db" -e DB_DATABASE=metr_test \
   -e DB_USERNAME=root -e DB_PASSWORD=test \

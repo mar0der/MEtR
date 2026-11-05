@@ -79,3 +79,8 @@ No blocking findings (no deadlock: sync_now drops its first lock before the bloc
 - A3 (low) a rejected batch (sync_error) would retry every 5 min → FIX: auto-sync counts only pending calls without sync_error; errored ones wait for the hourly attempt.
 - A4 (low) newest-call sort by string → FIX: sort by Date.parse.
 - A5 (low) records without timestamp show scan time as newest → noted in BUGS.md (display only).
+
+## 2026-11-05 — branch fix/reconcile-mysql (Claude subagent)
+- No blocking findings. Fix complete; no other reserved-word aliases in backend raw SQL; JSON shape unchanged (client reads only `duplicates.same_device[].device_id`).
+- Minor, fixed: test script now exits with a clear message if MySQL is not ready.
+- Minor, checked, no change: `orderByRaw(... .$direction)` in WebController is safe (`dashboardTableSort` limits it to asc/desc).
