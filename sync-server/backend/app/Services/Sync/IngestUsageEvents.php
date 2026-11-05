@@ -124,6 +124,13 @@ class IngestUsageEvents
                 ->first();
         }
 
+        // Codex sometimes rewrites a rollout file after it was read; the same
+        // call then comes back at another offset with a slightly different
+        // line (new hash). Same device, timestamp and token counts = same call.
+        if (! $existing && self::isCodexRewriteCopy($device, $event)) {
+            return 'duplicate';
+        }
+
         $project = null;
         if (! empty($event['project']['root_path'])) {
             $project = $this->resolveProject->handle($device, $event['project']['root_path'], $providerId);
@@ -277,6 +284,27 @@ class IngestUsageEvents
             'started_at' => $timestamp,
             'last_seen_at' => $timestamp,
         ]);
+    }
+
+    /** Token fields that, with device and timestamp, identify one Codex call. */
+    public const CODEX_CALL_FIELDS = ['input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_tokens'];
+
+    private static function isCodexRewriteCopy(Device $device, array $event): bool
+    {
+        if (($event['provider_id'] ?? null) !== 'openai') {
+            return false;
+        }
+        $tokens = $event['tokens'] ?? [];
+
+        return UsageEvent::where('user_id', $device->user_id)
+            ->where('provider_id', 'openai')
+            ->where('timestamp', Carbon::parse($event['timestamp']))
+            ->where('device_id', $device->id)
+            ->where('input_tokens', (int) ($tokens['input'] ?? 0))
+            ->where('cached_input_tokens', (int) ($tokens['cached_input'] ?? 0))
+            ->where('output_tokens', (int) ($tokens['output'] ?? 0))
+            ->where('reasoning_tokens', (int) ($tokens['reasoning'] ?? 0))
+            ->exists();
     }
 
     private static ?bool $oneHourColumn = null;
