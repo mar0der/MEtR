@@ -139,7 +139,7 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
 - "Check against server" in Settings (PLAN M3.3, desktop view of `metr reconcile`).
 - Background tracking: scan + upload every 5 min in a Rust thread, also while the window is hidden or minimized (the UI loop stopped then). "Start METR at login (minimized)", on by default once (tauri-plugin-autostart 2.5.1, pinned; Tauri stays 2.11.1).
 
-**26.45.1 (branch `fix/resend-1h-split`):** Claude 1-hour cache writes never reached the server from the Mac. Server rows with the split: Mac 162, versus 57,915 in its local DB; NX64 5,699. A re-parse updated the local row but did not mark it for upload. Now it does, and a one-time background job re-uploads every call with the split, at most 5,000 per 5-minute pass.
+**Released 26.45.1** (tag `v26.45.1`, published 13:11 Dubai): Claude 1-hour cache writes never reached the server from the Mac. Server rows with the split: Mac 162, versus 57,915 in its local DB; NX64 5,699. A re-parse updated the local row but did not mark it for upload. Now it does, and a one-time background job re-uploads every call with the split, at most 5,000 per 5-minute pass.
 - Measured on the Mac (local prices): **+$827** once uploaded. This corrects my earlier, unmeasured "+$2.5–3k for Mac + NX64". NX64's share is unknown.
 - Checked on real logs (the20th + Mac): no fast mode, no billable web search/fetch, `iterations` = top-level usage. Nothing to price.
 
