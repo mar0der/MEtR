@@ -19,8 +19,11 @@ fn start_background_tracking(db: Arc<Mutex<Connection>>) {
         loop {
             {
                 let conn = db.blocking_lock();
-                if let Err(error) = background_pass(&conn) {
-                    eprintln!("[Background] {error}");
+                // A panic must not end tracking for the rest of the session.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| background_pass(&conn))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!("[Background] {error}"),
+                    Err(_) => eprintln!("[Background] pass panicked; next pass in 5 minutes"),
                 }
             }
             std::thread::sleep(BACKGROUND_SCAN_EVERY);
@@ -68,6 +71,38 @@ fn background_pass(conn: &Connection) -> Result<(), String> {
             );
             Err(error)
         }
+    }
+}
+
+/// Start at login: on by default once (recorded only when enabling worked),
+/// and re-registered on every start so the entry points at the current app
+/// (the macOS LaunchAgent stores the path it was created with).
+fn setup_autostart(app: &tauri::App, conn: &Connection) {
+    if cfg!(debug_assertions) {
+        return; // dev builds never register a login item
+    }
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if exe.contains("AppTranslocation") {
+        return; // a quarantined copy macOS runs from a temporary path
+    }
+    let launcher = app.autolaunch();
+    let Ok(tx) = conn.unchecked_transaction() else { return };
+    match first_run_of(&tx, "autostart-default-on") {
+        Ok(true) => match launcher.enable() {
+            Ok(()) => {
+                let _ = tx.commit();
+            }
+            Err(error) => eprintln!("[Autostart] could not enable: {error}"), // tx rolls back: retried next start
+        },
+        Ok(false) => {
+            drop(tx);
+            if launcher.is_enabled().unwrap_or(false) {
+                if let Err(error) = launcher.enable() {
+                    eprintln!("[Autostart] could not refresh: {error}");
+                }
+            }
+        }
+        Err(error) => eprintln!("[Autostart] {error}"),
     }
 }
 
@@ -1172,6 +1207,7 @@ pub fn run() {
             ensure_subscription_renewals(&conn).map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             ensure_claude_shared_source(&conn).map_err(|e| Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error>)?;
             ensure_codex_sources(&conn).map_err(|e| Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error>)?;
+            setup_autostart(app, &conn);
             let db = Arc::new(Mutex::new(conn));
             app.manage(AppState {
                 db: db.clone(),
@@ -1184,15 +1220,6 @@ pub fn run() {
                 let _ = cleanup_known_bad_imports(&conn);
                 let _ = recalculate_event_costs(&conn);
             });
-            // Start at login by default, once; the user can turn it off in Settings.
-            {
-                let conn = db.blocking_lock();
-                if first_run_of(&conn, "autostart-default-on").unwrap_or(false) {
-                    if let Err(error) = app.autolaunch().enable() {
-                        eprintln!("[Autostart] could not enable: {error}");
-                    }
-                }
-            }
             if std::env::args().any(|a| a == START_MINIMIZED_ARG) {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.minimize();

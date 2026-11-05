@@ -102,3 +102,11 @@ No blocking findings; no realistic false positives (missing timestamps get a uni
 - S1 fixed: the copy clean-up ran on every start (~0.4 s full-table sort while holding the DB lock). Now a one-time job recorded in `maintenance_done`; import prevents new copies.
 - M3 fixed: test now also checks that a real new call is still imported by an incremental scan, and that the one-time job does not run again.
 - Noted: key is per provider, not per session (as on the server); adding conversation_id would be stricter. Not done.
+
+## 2026-11-05 — feat/sync-quarantine: background tracking + start at login (Claude subagent)
+No blocking findings (no deadlock; blocking_lock in setup cannot panic; no capability entries needed). Fixed:
+- S1 Setup waited for the DB lock held by start-up maintenance (window frozen for the cost recalculation). Autostart is now set up on the setup's own connection before it is shared.
+- S3 The macOS LaunchAgent keeps the path it was created with; now re-registered on every start when enabled; no auto-enable from an AppTranslocation copy.
+- S4 The "on by default" marker is recorded only when enabling worked (retried next start otherwise).
+- Minor: no login item from debug builds; a panic in a background pass is caught and logged, tracking continues.
+Noted, not changed: S2 a background sync holds the DB lock for its upload (same as Sync); UI waits silently if the server is slow. Linux builds also register autostart; Windows Run value unquoted (plugin behaviour); background pass does not pull server prices (manual Sync does).
