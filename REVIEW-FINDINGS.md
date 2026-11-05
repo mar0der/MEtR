@@ -93,3 +93,28 @@ Fixed:
 - S3 Restore skips rows already present by id or (device_id, source_event_id), or whose device is gone, and reports them, instead of failing the whole restore.
 - M4 The call key now includes cache_write, cache_read and unknown tokens (total-only Codex lines keep all four main counts at 0).
 Noted: M8 after Full Resync, client changes to the kept call are skipped as duplicates (totals stay right). `--apply` best run at a quiet time.
+## 2026-11-05 — branch feat/sync-quarantine (Claude subagent)
+No blocking findings. Fixed:
+- S1 A refusal unrelated to events (422 on device_uuid, proxy 400) could bisect and set good events aside, 50 per sync. Now: 422 with `errors` but no `events.<i>` key stops; a single unnamed refusal is set aside only if a smaller batch succeeded in the same sync. Test `refusal_unrelated_to_events_sets_nothing_aside`.
+- S2 A 422 naming more than 50 events tripped the cap and left sync stuck as before. Now the cap applies only to events found by splitting; events the server names are always set aside. Test `events_named_by_the_server_are_all_set_aside` (80 named).
+- M3 Status line said "Upload failed" after a sync that worked. The set-aside count is now `SyncResult.set_aside`, not an error; app and CLI show it separately.
+- M6 Progress total no longer counts set-aside events that are not due.
+- M7 A successful upload clears `sync_quarantined_at`.
+Noted, not changed: M4 daily retries count toward the unnamed cap again (converges); M5 request volume with many unnamed refusals is bounded (desktop stops on 429); bad data causing a 500 is still a Stop (unchanged from before).
+Re-review (Claude subagent): S1, S2, M3, M6, M7 confirmed fixed; no infinite loop. New and fixed:
+- R1 An unnamed bad event that is the oldest pending one stayed stuck (every split contains it; no smaller batch can succeed first). Now it is set aside provisionally and kept aside only if a later batch succeeds; after 3 unnamed refusals in a row with nothing accepted, sync stops and puts them back (server problem). Test `oldest_bad_event_unnamed_is_set_aside_once_others_upload`.
+- R4 A failed sync now also shows how many were set aside.
+
+## 2026-11-05 — feat/sync-quarantine: Codex rewrite dedupe in the scanner (Claude subagent)
+No blocking findings; no realistic false positives (missing timestamps get a unique now(); re-emits keep their own timestamp; zst twins and overlapping homes still go through the raw-hash path first).
+- S1 fixed: the copy clean-up ran on every start (~0.4 s full-table sort while holding the DB lock). Now a one-time job recorded in `maintenance_done`; import prevents new copies.
+- M3 fixed: test now also checks that a real new call is still imported by an incremental scan, and that the one-time job does not run again.
+- Noted: key is per provider, not per session (as on the server); adding conversation_id would be stricter. Not done.
+
+## 2026-11-05 — feat/sync-quarantine: background tracking + start at login (Claude subagent)
+No blocking findings (no deadlock; blocking_lock in setup cannot panic; no capability entries needed). Fixed:
+- S1 Setup waited for the DB lock held by start-up maintenance (window frozen for the cost recalculation). Autostart is now set up on the setup's own connection before it is shared.
+- S3 The macOS LaunchAgent keeps the path it was created with; now re-registered on every start when enabled; no auto-enable from an AppTranslocation copy.
+- S4 The "on by default" marker is recorded only when enabling worked (retried next start otherwise).
+- Minor: no login item from debug builds; a panic in a background pass is caught and logged, tracking continues.
+Noted, not changed: S2 a background sync holds the DB lock for its upload (same as Sync); UI waits silently if the server is slow. Linux builds also register autostart; Windows Run value unquoted (plugin behaviour); background pass does not pull server prices (manual Sync does).

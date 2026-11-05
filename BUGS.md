@@ -15,10 +15,24 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Fixed 2026-11-05: desktop tracked nothing unless its window was open and visible (26.45.0)
+- Seen on the Mac (2026-11-05): METR was not running (no process), Claude Code logs were written up to 09:47 today, last server check-in Nov 1 11:42. All scanning and uploading lived in the UI loop, which skips while the window is hidden or minimized (`document.hidden`), and there was no start-at-login.
+- Fixed: a background thread in the app scans every 5 minutes and uploads new calls (or checks in hourly), whatever the window state; "Start METR at login (minimized)" in Settings, on by default once (tauri-plugin-autostart 2.5.1, pinned so Tauri stays 2.11.1). The UI's 5-minute loop is removed.
+
+## Fixed 2026-11-05: Codex calls counted twice after a rollout rewrite (server 87472d2, desktop/CLI 26.45.0)
+- **Codex rewrites some rollout files after METR read them** (seen on the Mac: a call imported 2026-08-04 at byte 2,253,522 came back on 2026-09-08 at byte 2,511,080, same ms timestamp and tokens, slightly different line). Dedupe was by raw-line hash, so the call was stored and uploaded twice.
+  - Server (prod, 2026-11-05): **80,795 extra Codex rows, $6,580.05 of API value** (Mac 32,178 / $3,080.50; NX64 20,500 / $1,618.71; DESKTOP-PG7TRK4 26,864 / $1,835.78; macos-m1.local 1,169 / $44.32; macos-Petars-MacBook-Air.local 84 / $0.74). the20th and the18th: none.
+  - Fixed: server ingest skips a Codex call already stored for the device (same second + token counts); `metr:events:dedupe-codex` reports the copies and with `--apply` backs them up and deletes them (**not run, waits for Petar**). Client: same-call lookup on import + startup clean-up of local copies (26.45.0).
+
+## Fixed on `feat/sync-quarantine` (26.45.0, 2026-11-05)
+- **One event the server rejects blocked every later upload** (the batch failed, sync stopped, and the next sync sent the same batch first). Now: a 422 naming events sets exactly those aside; a 400/413/422 without an index halves the batch until the bad event is found. Set-aside events (`usage_events.sync_quarantined_at`, additive local column) are skipped, retried daily and on Full Resync, and shown in the app ("Set aside: N") and in `metr status`. More than 50 in one sync stops instead (likely a server problem). Auth, rate-limit and 5xx errors still stop and retry next sync as before.
+
 ## Fixed on `fix/reconcile-mysql` (2026-11-05)
 - **`GET /api/v1/sync/reconcile` returned 500 on production since it was deployed**: the SQL alias `lines` is a reserved word in MySQL (tests ran on SQLite, which accepts it). `metr reconcile` always failed. Fixed: alias `line_count` (JSON key unchanged). Proven with `scripts/test-backend-mysql.sh` (old code fails there with the same 1064 error as production).
 
 ## Open
+- **Server keeps rows a device no longer has** (found 2026-11-05): the Mac's local DB has 86,434 Codex calls, the server 87,588 for that device. The 1,154 server-only rows (Apr–Oct, 99.2M input tokens ≈ 0.8%, mostly uploaded 2026-09-13 by old versions) match no local raw-line hash; 913 have a twin on the server with the same timestamp and tokens, so most look like Codex repeated totals that old clients counted and later local clean-ups removed. The server has no way to exclude such rows from totals. Proposal for Petar: an additive `superseded_at` flag set by `metr reconcile` from the device's own id list (undoable), excluded from dashboards. Not done (touches ~35 dashboard queries).
+- **Server-side same-device duplicates:** macos-m1.local (stale, May) has 12 Codex raw lines stored twice (12 extra rows). Reported only.
 - **Desktop: newest-call line can show the scan time** for records without a timestamp (they fall back to now()). Display only.
 - **Claude Code inside WSL is not scanned** by the Windows app (only `%USERPROFILE%` and `%LOCALAPPDATA%\ClaudeCode`). Unknown whether NX64 uses WSL.
 - **Codex `exec --json` handoff outputs** (`~/.codex/handoffs/*`, `turn.completed` usage) are not counted; Mac has 33 such files from 2026-09-01. Probably the same calls as rollouts; check before counting.

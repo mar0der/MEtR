@@ -189,6 +189,7 @@ type SyncStatus = {
   last_sync_attempt_at: string | null;
   pending_events: number;
   sync_error_count: number;
+  quarantined_count?: number;
   last_sync_error: string | null;
   sync_enabled: boolean;
   project_root: string | null;
@@ -205,8 +206,12 @@ type SyncResult = {
   uploaded: number;
   batches: number;
   subscriptions_uploaded: number;
+  set_aside?: number;
   errors: string[];
 };
+
+const setAsideText = (result: SyncResult) =>
+  (result.set_aside ?? 0) > 0 ? ` ${result.set_aside} rejected by the server and set aside (see Settings).` : "";
 
 type Tab = "all" | "settings";
 type SubscriptionForm = {
@@ -343,8 +348,8 @@ function App() {
       setSyncLoading(true);
       const result = await api<SyncResult>("sync_now");
       return result.errors.length > 0
-        ? ` Upload failed: ${result.errors[0]}`
-        : ` Uploaded ${result.uploaded} to the server.`;
+        ? ` Upload failed: ${result.errors[0]}${setAsideText(result)}`
+        : ` Uploaded ${result.uploaded} to the server.${setAsideText(result)}`;
     } catch (error) {
       return ` Upload failed: ${message(error)}`;
     } finally {
@@ -455,40 +460,14 @@ function App() {
       };
     };
 
-    const startRescanLoop = () => {
-      let running = false;
-      let timeoutId: number | undefined;
-      const tick = async () => {
-        if (document.hidden || running) {
-          timeoutId = window.setTimeout(tick, 300_000);
-          return;
-        }
-        running = true;
-        try {
-          await api("rescan_all");
-          const synced = await autoSync();
-          if (synced) setStatus(`Background sync:${synced}`);
-          await refresh(false);
-        } catch {
-          // Keep background polling quiet in the UI.
-        } finally {
-          running = false;
-          timeoutId = window.setTimeout(tick, 300_000);
-        }
-      };
-      timeoutId = window.setTimeout(tick, 300_000);
-      return () => {
-        if (timeoutId) window.clearTimeout(timeoutId);
-      };
-    };
+    // Scanning and uploading in the background run in the app itself (Rust),
+    // every 5 minutes, also while this window is hidden or minimized.
 
     const stopRefresh = startRefreshLoop();
-    const stopRescan = startRescanLoop();
 
     return () => {
       window.clearTimeout(updateCheckId);
       stopRefresh();
-      stopRescan();
     };
   }, []);
 
@@ -770,9 +749,9 @@ function App() {
       if (result.errors.length > 0) {
         const firstError = result.errors[0];
         const others = result.errors.length > 1 ? ` (+${result.errors.length - 1} more)` : "";
-        setStatus(`Sync failed: ${firstError}${others}`);
+        setStatus(`Sync failed: ${firstError}${others}${setAsideText(result)}`);
       } else {
-        setStatus(`Synced ${result.uploaded} model call(s), ${result.subscriptions_uploaded} subscription(s)`);
+        setStatus(`Synced ${result.uploaded} model call(s), ${result.subscriptions_uploaded} subscription(s).${setAsideText(result)}`);
       }
       await refresh(false);
     } catch (error) {
@@ -796,9 +775,9 @@ function App() {
       if (result.errors.length > 0) {
         const firstError = result.errors[0];
         const others = result.errors.length > 1 ? ` (+${result.errors.length - 1} more)` : "";
-        setStatus(`Full resync failed: ${firstError}${others}`);
+        setStatus(`Full resync failed: ${firstError}${others}${setAsideText(result)}`);
       } else {
-        setStatus(`Full resync sent ${result.uploaded} event(s), ${result.subscriptions_uploaded} subscription(s)`);
+        setStatus(`Full resync sent ${result.uploaded} event(s), ${result.subscriptions_uploaded} subscription(s).${setAsideText(result)}`);
       }
       await refresh(false);
     } catch (error) {
@@ -1385,6 +1364,32 @@ function ProjectManager(props: {
   );
 }
 
+function StartAtLogin() {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api<boolean>("get_autostart").then(setEnabled).catch((e) => setError(message(e)));
+  }, []);
+  const toggle = async () => {
+    if (enabled === null) return;
+    try {
+      setEnabled(await api<boolean>("set_autostart", { enabled: !enabled }));
+      setError(null);
+    } catch (e) {
+      setError(message(e));
+    }
+  };
+  return (
+    <div className="form-row">
+      <label>
+        <input type="checkbox" checked={enabled ?? false} disabled={enabled === null} onChange={toggle} />{" "}
+        Start METR at login (minimized), so usage is tracked without opening it
+      </label>
+      {error && <p style={{ color: "#e11d48" }}>{error}</p>}
+    </div>
+  );
+}
+
 function SettingsView(props: {
   sources: Source[];
   detected: DetectedSource[];
@@ -1449,8 +1454,13 @@ function SettingsView(props: {
             <p><strong>Last sync:</strong> {date(props.syncStatus.last_sync_at)}</p>
             <p><strong>Last attempt:</strong> {date(props.syncStatus.last_sync_attempt_at)}</p>
             <p><strong>Pending model calls:</strong> {props.syncStatus.pending_events}</p>
-            {props.syncStatus.sync_error_count > 0 && (
-              <p style={{ color: "#e11d48" }}><strong>Sync errors:</strong> {props.syncStatus.sync_error_count} event(s) failed to upload</p>
+            <p style={{ fontSize: "0.9em" }}>New calls are scanned and uploaded every 5 minutes while METR runs, also when its window is minimized.</p>
+            <StartAtLogin />
+            {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0) > 0 && (
+              <p style={{ color: "#e11d48" }}><strong>Sync errors:</strong> {props.syncStatus.sync_error_count - (props.syncStatus.quarantined_count ?? 0)} event(s) failed to upload; retried on the next sync</p>
+            )}
+            {(props.syncStatus.quarantined_count ?? 0) > 0 && (
+              <p style={{ color: "#b45309" }}><strong>Set aside:</strong> {props.syncStatus.quarantined_count} event(s) rejected by the server. The rest keep uploading; these are retried daily and on Full Resync.</p>
             )}
             {props.syncStatus.last_sync_error && (
               <p style={{ color: "#e11d48", fontSize: "0.9em", whiteSpace: "pre-wrap", wordBreak: "break-word" }}><strong>Last error:</strong> {props.syncStatus.last_sync_error}</p>

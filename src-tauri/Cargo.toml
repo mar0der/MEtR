@@ -1,6 +1,6 @@
 [package]
 name = "metr"
-version = "26.44.1"
+version = "26.45.0"
 description = "Local LLM usage tracker"
 authors = ["MEtR"]
 edition = "2021"
@@ -17,7 +17,7 @@ required-features = ["app"]
 [features]
 default = ["app"]
 # The Tauri desktop app. The Linux CLI (cli/) builds the core without it.
-app = ["native-tls", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-updater", "dep:tauri-plugin-dialog", "dep:tauri-plugin-process"]
+app = ["native-tls", "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-updater", "dep:tauri-plugin-dialog", "dep:tauri-plugin-process", "dep:tauri-plugin-autostart"]
 
 # HTTPS for the sync client: the desktop app uses the OS TLS stack; the
 # portable Linux CLI uses rustls so it does not need libssl.
@@ -48,6 +48,7 @@ zstd = "0.13"
 tauri-plugin-updater = { version = "2.10.1", optional = true }
 tauri-plugin-dialog = { version = "2.7.1", optional = true }
 tauri-plugin-process = { version = "2.3.1", optional = true }
+tauri-plugin-autostart = { version = "=2.5.1", optional = true }
 opener = "0.7"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 tokio = { version = "1", features = ["rt", "sync"] }

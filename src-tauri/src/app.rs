@@ -3,6 +3,124 @@
 
 use super::*;
 use tauri::{Emitter, Manager, State};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+/// Started at login with this argument, the window opens minimized.
+const START_MINIMIZED_ARG: &str = "--minimized";
+const BACKGROUND_SCAN_EVERY: Duration = Duration::from_secs(300);
+const SYNC_HEARTBEAT: chrono::Duration = chrono::Duration::hours(1);
+
+/// Scans every 5 minutes and uploads new calls (or checks in hourly) whether
+/// or not the window is visible: the web view's timers stop while it is
+/// hidden or minimized, so this cannot live in the UI.
+fn start_background_tracking(db: Arc<Mutex<Connection>>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            {
+                let conn = db.blocking_lock();
+                // A panic must not end tracking for the rest of the session.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| background_pass(&conn))) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!("[Background] {error}"),
+                    Err(_) => eprintln!("[Background] pass panicked; next pass in 5 minutes"),
+                }
+            }
+            std::thread::sleep(BACKGROUND_SCAN_EVERY);
+        }
+    });
+}
+
+fn background_pass(conn: &Connection) -> Result<(), String> {
+    ensure_claude_shared_source(conn)?;
+    ensure_codex_sources(conn)?;
+    for source in query_sources(conn)?.into_iter().filter(|s| s.enabled) {
+        if let Err(error) = scan_source(conn, &source, false) {
+            eprintln!("[Background] scan {} failed: {error}", source.path);
+        }
+    }
+    let status = get_sync_config(conn)?;
+    if !status.logged_in || !status.sync_enabled {
+        return Ok(());
+    }
+    let stale = status
+        .last_sync_attempt_at
+        .as_deref()
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .is_none_or(|t| Utc::now().signed_duration_since(t) > SYNC_HEARTBEAT);
+    // Calls with a sync_error wait for the hourly attempt, so one bad batch
+    // is not retried every 5 minutes.
+    if status.pending_events - status.sync_error_count <= 0 && !stale {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE sync_config SET last_sync_attempt_at = ?1, updated_at = ?1 WHERE id = 1",
+        params![now()],
+    )
+    .map_err(to_string)?;
+    let _ = ensure_subscription_renewals(conn);
+    match perform_sync(conn, false, SyncPatience::ReturnQuickly, |_, _| {}) {
+        Ok(result) => {
+            eprintln!("[Background] uploaded {}, set aside {}", result.uploaded, result.set_aside);
+            Ok(())
+        }
+        Err(error) => {
+            let _ = conn.execute(
+                "UPDATE sync_config SET last_sync_error = ?1, updated_at = ?2 WHERE id = 1",
+                params![&error, now()],
+            );
+            Err(error)
+        }
+    }
+}
+
+/// Start at login: on by default once (recorded only when enabling worked),
+/// and re-registered on every start so the entry points at the current app
+/// (the macOS LaunchAgent stores the path it was created with).
+fn setup_autostart(app: &tauri::App, conn: &Connection) {
+    if cfg!(debug_assertions) {
+        return; // dev builds never register a login item
+    }
+    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    if exe.contains("AppTranslocation") {
+        return; // a quarantined copy macOS runs from a temporary path
+    }
+    let launcher = app.autolaunch();
+    let Ok(tx) = conn.unchecked_transaction() else { return };
+    match first_run_of(&tx, "autostart-default-on") {
+        Ok(true) => match launcher.enable() {
+            Ok(()) => {
+                let _ = tx.commit();
+            }
+            Err(error) => eprintln!("[Autostart] could not enable: {error}"), // tx rolls back: retried next start
+        },
+        Ok(false) => {
+            drop(tx);
+            if launcher.is_enabled().unwrap_or(false) {
+                if let Err(error) = launcher.enable() {
+                    eprintln!("[Autostart] could not refresh: {error}");
+                }
+            }
+        }
+        Err(error) => eprintln!("[Autostart] {error}"),
+    }
+}
+
+#[tauri::command]
+fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(to_string)
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let launcher = app.autolaunch();
+    if enabled {
+        launcher.enable().map_err(to_string)?;
+    } else {
+        launcher.disable().map_err(to_string)?;
+    }
+    launcher.is_enabled().map_err(to_string)
+}
 
 #[tauri::command]
 fn get_app_status(app: tauri::AppHandle) -> Result<Value, String> {
@@ -1072,6 +1190,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![START_MINIMIZED_ARG]),
+        ))
         .setup(|app| {
             let db_path = app
                 .path()
@@ -1085,17 +1207,25 @@ pub fn run() {
             ensure_subscription_renewals(&conn).map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             ensure_claude_shared_source(&conn).map_err(|e| Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error>)?;
             ensure_codex_sources(&conn).map_err(|e| Box::new(std::io::Error::other(e)) as Box<dyn std::error::Error>)?;
+            setup_autostart(app, &conn);
             let db = Arc::new(Mutex::new(conn));
             app.manage(AppState {
                 db: db.clone(),
             });
             // Run expensive maintenance in background, sharing the app mutex so it
             // cannot race a scan through a second SQLite connection.
+            let maintenance_db = db.clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let conn = db.blocking_lock();
+                let conn = maintenance_db.blocking_lock();
                 let _ = cleanup_known_bad_imports(&conn);
                 let _ = recalculate_event_costs(&conn);
             });
+            if std::env::args().any(|a| a == START_MINIMIZED_ARG) {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.minimize();
+                }
+            }
+            start_background_tracking(db);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1133,6 +1263,8 @@ pub fn run() {
             logout_sync,
             sync_now,
             full_resync,
+            get_autostart,
+            set_autostart,
             debug_sync_state
         ])
         .run(tauri::generate_context!())
