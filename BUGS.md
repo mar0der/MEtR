@@ -15,6 +15,9 @@
 - **Desktop app never uploaded on its own** (all versions so far): the 5-minute rescan and Rescan/Full Rescan only import into the local DB; upload happened only on a Sync click. Seen on the Mac: app running on 26.44.0, last sync attempt Oct 29 11:31 UTC. Fixed: auto-sync after scans (pending calls, or hourly heartbeat).
 - **"Imported 0" was ambiguous** (nothing new vs broken scanner). Fixed: scan result shows the newest call per provider and what was uploaded.
 
+## Added 2026-11-05: "Check against server" in the desktop app (26.45.0)
+- PLAN M3.3: Settings → Sync Account shows per provider the calls on this machine, uploaded, waiting, on the server and the difference, plus duplicate lines for this machine (same data as `metr reconcile`).
+
 ## Fixed 2026-11-05: desktop tracked nothing unless its window was open and visible (26.45.0)
 - Seen on the Mac (2026-11-05): METR was not running (no process), Claude Code logs were written up to 09:47 today, last server check-in Nov 1 11:42. All scanning and uploading lived in the UI loop, which skips while the window is hidden or minimized (`document.hidden`), and there was no start-at-login.
 - Fixed: a background thread in the app scans every 5 minutes and uploads new calls (or checks in hourly), whatever the window state; "Start METR at login (minimized)" in Settings, on by default once (tauri-plugin-autostart 2.5.1, pinned so Tauri stays 2.11.1). The UI's 5-minute loop is removed.

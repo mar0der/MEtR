@@ -106,6 +106,20 @@ fn setup_autostart(app: &tauri::App, conn: &Connection) {
     }
 }
 
+/// Local totals per provider next to what the server holds for this device
+/// (same check as `metr reconcile`).
+#[tauri::command]
+async fn reconcile_with_server(state: State<'_, AppState>) -> Result<Value, String> {
+    run_blocking(state, |state| {
+        let conn = state.db.blocking_lock();
+        headless::reconcile(&conn).map_err(|e| {
+            e.replace("Run `metr login` first.", "Log in under Sync Account first.")
+                .replace("Run `metr sync` first.", "Press Sync first.")
+        })
+    })
+    .await
+}
+
 #[tauri::command]
 fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
     app.autolaunch().is_enabled().map_err(to_string)
@@ -1265,6 +1279,7 @@ pub fn run() {
             full_resync,
             get_autostart,
             set_autostart,
+            reconcile_with_server,
             debug_sync_state
         ])
         .run(tauri::generate_context!())
