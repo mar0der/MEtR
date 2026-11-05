@@ -9,6 +9,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 const START_MINIMIZED_ARG: &str = "--minimized";
 const BACKGROUND_SCAN_EVERY: Duration = Duration::from_secs(300);
 const SYNC_HEARTBEAT: chrono::Duration = chrono::Duration::hours(1);
+const BACKGROUND_MAX_BATCHES: usize = 20;
 
 /// Scans every 5 minutes and uploads new calls (or checks in hourly) whether
 /// or not the window is visible: the web view's timers stop while it is
@@ -18,8 +19,10 @@ fn start_background_tracking(db: Arc<Mutex<Connection>>) {
         std::thread::sleep(Duration::from_secs(60));
         {
             let conn = db.blocking_lock();
-            if let Err(error) = resend_one_hour_cache_split_once(&conn) {
-                eprintln!("[Background] 1-hour cache re-send: {error}");
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resend_one_hour_cache_split_once(&conn))) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => eprintln!("[Background] 1-hour cache re-send: {error}"),
+                Err(_) => eprintln!("[Background] 1-hour cache re-send panicked"),
             }
         }
         loop {
@@ -65,7 +68,9 @@ fn background_pass(conn: &Connection) -> Result<(), String> {
     )
     .map_err(to_string)?;
     let _ = ensure_subscription_renewals(conn);
-    match perform_sync(conn, false, SyncPatience::ReturnQuickly, |_, _| {}) {
+    // At most 20 batches (5,000 calls) per pass, so a large backlog does not
+    // hold the DB lock (and the window's data) for many minutes.
+    match perform_sync_limited(conn, false, SyncPatience::ReturnQuickly, BACKGROUND_MAX_BATCHES, |_, _| {}) {
         Ok(result) => {
             eprintln!("[Background] uploaded {}, set aside {}", result.uploaded, result.set_aside);
             Ok(())
