@@ -166,10 +166,11 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
 ## 2026-12-13 evening: health check after the reboot, one server fix in progress
 - **Health:** production containers up, site 200. NX64 synced today (26.45.1), the18th today (26.41.0), the20th today (26.45.1). The Mac last synced Nov 1 (26.44.1).
 - **the20th could not connect to the server** from 12:04 to 21:02 (hourly runs failed at connect, between the 11:25 and 21:36 boots). Works since the 21:36 boot; cause unknown.
-- **`fix/ingest-device-lock` (committed, NOT merged):** production logged two 500s on Dec 8: overlapping NX64 uploads both inserted the same conversation. The ingest transaction now locks the device row first, so one device uploads one batch at a time.
+- **`fix/ingest-device-lock` (merged 13 Dec ~23:18; the push auto-deploys):** production logged two 500s on Dec 8: overlapping NX64 uploads both inserted the same conversation. The ingest transaction now locks the device row first, so one device uploads one batch at a time.
   - Race on throwaway MySQL 8.0 (3 uploaders, 90 batches): 60 failed before, 0 after, 900 events and 30 conversations both times.
   - SQLite suite: the same 9 old failures as main. New test fails without the lock.
-  - Left: full suite on MySQL, subagent review, merge (auto-deploys), verify login / sync / dashboard / devices, then remove the test containers (`metr-race-db`, `metr-race-php`, network `metr-race-net`), the mysql:8.0 image only if it was not there before (it was), and `sync-server/backend/vendor`.
+  - MySQL 8.0 suite: only the 3 known test-side failures. Review: no blockers, follow-ups in REVIEW-FINDINGS.md.
+  - After the deploy, verify: deployed file, login, sync, dashboard, devices. Then remove `sync-server/backend/vendor`.
 - **PO sessions on the20th are killed ~90 s after start** by systemd (KillMode of the *-po.service units): diagnosis and proposed fix in outbox `20261213-2300-po-sessions-killed.md`. Needs Guardian/Petar. Until then, run long tests in detached containers.
 - The "needs Petar" list of Nov 5 is still open.
 

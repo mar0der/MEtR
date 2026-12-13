@@ -134,3 +134,13 @@ No blocking findings; re-sent Claude events match the existing server rows (sour
 
 ## 2026-11-05 — branch fix/cli-lock-after-wait (Claude subagent)
 No blocking findings: every write after the wait runs under the lock; `try_lock`/`lock` errors handled. Noted (low): the skipped_busy record is written without the lock, so a manual `metr run` overlapping the timer can lose a newer last_ok_at (cosmetic); `waited_seconds` now includes the lock wait.
+
+## 2026-12-13: `fix/ingest-device-lock` (Claude subagent, code reading only): safe to deploy
+Not blocking; all open unless noted:
+- Low-medium, pre-existing: two devices uploading the same new project at once can create two `projects` rows (`ResolveProject.php`; no unique key on user + name).
+- Low, pre-existing: an event matching row A by source_event_id but carrying a request_id already on row B fails with 1062 on every retry (`IngestUsageEvents.php`).
+- Low, pre-existing: repricing can overwrite the cost of an event whose tokens changed in between (`RepriceModelUsage.php`); known as E5.
+- Low, pre-existing: project merge and clear-data take no device lock and no transaction.
+- Low: `metr:events:dedupe-codex --restore` can hit 1062 against a live upload; run it when nothing uploads.
+- Low, new: registration or alias edits wait while an upload of that device runs, and fail with a 500 after 50 s.
+- Low: the new test checks query order only; on MySQL it should also assert `for update`.
