@@ -6,7 +6,9 @@ use App\Models\Device;
 use App\Models\Provider;
 use App\Models\UsageEvent;
 use App\Models\User;
+use App\Services\Sync\IngestUsageEvents;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -26,6 +28,25 @@ class CodexRewriteDupesTest extends TestCase
                 'cache_read' => 0, 'reasoning' => 0, 'tool' => 0, 'unknown' => 0],
             'warnings' => [],
         ];
+    }
+
+    public function test_upload_locks_the_device_before_reading_stored_calls(): void
+    {
+        Provider::factory()->create(['id' => 'openai', 'display_name' => 'OpenAI']);
+        $user = User::factory()->create();
+        $device = Device::factory()->create(['user_id' => $user->id, 'device_uuid' => 'mac']);
+        $queries = [];
+        DB::listen(function ($query) use (&$queries) {
+            $queries[] = $query->sql;
+        });
+
+        app(IngestUsageEvents::class)->handle($device, 'b1', [$this->event('e-1', 'hash-1', ['input' => 5])]);
+
+        // The batch record is written before the transaction; the next query is
+        // the transaction's first and fixes its snapshot on MySQL.
+        $afterBatch = array_values(array_filter($queries, fn ($sql) => ! str_contains($sql, 'sync_batches')));
+        $this->assertMatchesRegularExpression('/^select .id. from .devices. where/', $afterBatch[0]);
+        $this->assertSame(1, UsageEvent::count());
     }
 
     public function test_upload_skips_a_codex_call_already_stored_under_another_hash(): void
