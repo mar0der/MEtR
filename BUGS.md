@@ -60,3 +60,6 @@
 - **Claude Code inside WSL is not scanned** by the Windows app (only `%USERPROFILE%` and `%LOCALAPPDATA%\ClaudeCode`). Unknown whether NX64 uses WSL.
 - **On MySQL (`scripts/test-backend-mysql.sh`) 3 tests fail, all test-side:** PricingRealismTest spelled-differently (MySQL collation is case-insensitive, so the count query matches both spellings; the code under test behaves), ReportsTest favorites (MySQL JSON reorders keys, so the redirect URL has a different query order), SyncTest subscription idempotent (also fails on SQLite).
 - **Backend test suite has 9 pre-existing failures on SQLite** (found 2026-10-29 while adding the reconcile endpoint; not caused by it): DashboardTest ×3 (`GREATEST()` is MySQL-only, tests run on in-memory SQLite), RenewSubscriptionsTest ×3, SubscriptionsPageTest ×2, SyncTest::test_subscription_sync_is_idempotent (likely date-dependent). Production runs MySQL. Run with: `docker run --rm -v $PWD:/app -w /app -e CACHE_STORE=array php:8.4-cli php vendor/bin/phpunit` in sync-server/backend after `composer install`.
+
+## Fixed 2026-12-13: overlapping uploads from one device failed with a 500
+- Two uploads of the same device both inserted the same conversation (1062 on its unique key; production, 8 Dec, twice, NX64). The ingest transaction now locks the device row first. Race on MySQL 8.0: 60 of 90 batches failed before, 0 after.

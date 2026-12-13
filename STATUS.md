@@ -170,7 +170,7 @@ Next: M3 (incremental scan by offset, sync batching/retry, reconciliation endpoi
   - Race on throwaway MySQL 8.0 (3 uploaders, 90 batches): 60 failed before, 0 after, 900 events and 30 conversations both times.
   - SQLite suite: the same 9 old failures as main. New test fails without the lock.
   - MySQL 8.0 suite: only the 3 known test-side failures. Review: no blockers, follow-ups in REVIEW-FINDINGS.md.
-  - After the deploy, verify: deployed file, login, sync, dashboard, devices. Then remove `sync-server/backend/vendor`.
+  - Verified 23:45 (deployed 23:17): new code on the server, `metr sync` from the20th uploaded 9 calls, `metr reconcile` difference 0 for both providers, no errors logged on 13 Dec, update channel 200 for Mac and Windows. NX64 checked in at 23:21. Login page 200 and login API answers; /dashboard redirects to login. A signed-in login and dashboard were not tested (no password here). the18th's next hourly run and the Mac not seen yet since the deploy.
 - **PO sessions on the20th are killed ~90 s after start** by systemd (KillMode of the *-po.service units): diagnosis and proposed fix in outbox `20261213-2300-po-sessions-killed.md`. Needs Guardian/Petar. Until then, run long tests in detached containers.
 - The "needs Petar" list of Nov 5 is still open.
 
