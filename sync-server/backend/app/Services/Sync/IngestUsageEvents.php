@@ -48,6 +48,12 @@ class IngestUsageEvents
         $duplicates = 0;
 
         DB::transaction(function () use ($device, $events, &$inserted, &$updated, &$duplicates) {
+            // One upload per device at a time: overlapping uploads of the same
+            // calls otherwise both miss the row the other is inserting and one
+            // fails on a unique key. Must stay the first query: the transaction
+            // then reads a snapshot taken after the previous upload committed.
+            Device::whereKey($device->id)->lockForUpdate()->value('id');
+
             foreach ($events as $event) {
                 $result = $this->upsertEvent($device, $event);
                 if ($result === 'inserted') {
